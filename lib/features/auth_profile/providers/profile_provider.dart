@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../data/auth_repository.dart';
 import '../data/profile_repository.dart';
@@ -15,6 +16,7 @@ class ProfileProvider extends ChangeNotifier {
   bool _isLoading = false;
   bool _isSaving = false;
   bool _isLocating = false;
+  bool _isUploadingAvatar = false;
   String? _errorMessage;
   String? _locationMessage;
 
@@ -22,6 +24,7 @@ class ProfileProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get isSaving => _isSaving;
   bool get isLocating => _isLocating;
+  bool get isUploadingAvatar => _isUploadingAvatar;
   String? get errorMessage => _errorMessage;
   String? get locationMessage => _locationMessage;
 
@@ -69,6 +72,7 @@ class ProfileProvider extends ChangeNotifier {
         phone: phone,
         city: city,
         address: address,
+        avatarUrl: _profile?.avatarUrl,
       );
       _isSaving = false;
       notifyListeners();
@@ -86,8 +90,41 @@ class ProfileProvider extends ChangeNotifier {
     }
   }
 
-  /// Detects device GPS location and returns formatted coordinate note if found.
-  Future<String?> detectGpsAddressNote() async {
+  /// Picks an avatar image from [source], uploads it, and updates `avatar_url`.
+  Future<bool> uploadAvatar({
+    required ImageSource source,
+    required String fallbackFullName,
+  }) async {
+    _isUploadingAvatar = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await _repository.pickAndUploadAvatar(
+        source: source,
+        fallbackFullName: fallbackFullName,
+      );
+      if (updated != null) {
+        _profile = updated;
+      }
+      _isUploadingAvatar = false;
+      notifyListeners();
+      return updated != null;
+    } on AuthFailure catch (e) {
+      _errorMessage = e.message;
+      _isUploadingAvatar = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _errorMessage = 'Gagal mengunggah foto profil.';
+      _isUploadingAvatar = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Detects device GPS location and reverse-geocodes it into city & address.
+  Future<LocationLookupResult> detectLocation() async {
     _isLocating = true;
     _locationMessage = null;
     notifyListeners();
@@ -95,16 +132,14 @@ class ProfileProvider extends ChangeNotifier {
     final result = await _repository.detectCurrentLocation();
     _isLocating = false;
 
-    if (!result.isSuccess) {
+    if (result.isSuccess) {
+      _locationMessage =
+          'Lokasi berhasil dideteksi. Periksa kembali kota dan alamat sebelum menyimpan.';
+    } else {
       _locationMessage = result.errorMessage;
-      notifyListeners();
-      return null;
     }
 
-    final lat = result.latitude!.toStringAsFixed(5);
-    final lng = result.longitude!.toStringAsFixed(5);
-    _locationMessage = 'Koordinat GPS terdeteksi ($lat, $lng).';
     notifyListeners();
-    return 'Titik GPS: $lat, $lng';
+    return result;
   }
 }
