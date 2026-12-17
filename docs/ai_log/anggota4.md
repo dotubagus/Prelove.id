@@ -63,3 +63,43 @@
 7. `lib/features/seller/widgets/seller_product_card.dart` — Menambahkan callback opsional `onEditTap` untuk tombol **Edit**.
 8. `lib/features/seller/screens/seller_catalog_screen.dart` — Integrasi navigasi ke `SellerProductFormScreen` untuk tombol **Tambah Produk** dan **Edit**.
 9. `docs/ai_log/anggota4.md` — Menambahkan log interaksi AI untuk task T11 (append).
+
+---
+
+## Task T12: Screen 12 — Pesanan Masuk, Input Nomor Resi, & Pengaturan Kurir Toko & Mode Liburan
+
+- **Tanggal/Waktu:** 2026-12-17 23:48 WITA
+- **Penanggung Jawab:** Derren Wardhana (`lib/features/seller/`)
+
+### Prompt yang Digunakan
+> Baca AGENTS.md, docs/PRD.md, docs/architecture.md, docs/tasks.md, supabase/schema.sql, lib/core/local_db_helper.dart, dan seluruh file yang sudah ada di lib/features/seller/ (hasil T10 & T11).
+>
+> Kerjakan task T12 (Screen 12: Pesanan Masuk, Input Nomor Resi, serta Pengaturan Kurir Toko & Mode Liburan) HANYA di dalam folder lib/features/seller/ dengan arsitektur satu arah:
+> Screen -> Provider -> Repository.
+>
+> Aturan Isolasi & Dependensi:
+> - Jangan ubah lib/main.dart, lib/core/, supabase/schema.sql, pubspec.yaml, folder android/ios/web, atau folder fitur anggota lain.
+> - Jangan menambah package baru (tidak ada shared_preferences). Gunakan hanya package yang sudah tersedia (provider, supabase_flutter, sqflite, flutter/foundation.dart).
+> - Jangan membuat asumsi kolom baru di tabel profiles/orders Supabase yang tidak ada di supabase/schema.sql.
+>
+> Spesifikasi Teknis T12:
+> 1. Model Data (`SellerOrder` sesuai kolom `public.orders` + lookup `productTitle`/`productImageUrl`/`buyerName` + format Rupiah/tanggal tanpa `intl`; `SellerStoreSettings` untuk `JNE`, `J&T`, `SiCepat`, `isVacationMode`, `vacationNote`).
+> 2. Repository (`SellerOrderRepository` & `SupabaseSellerOrderRepository` untuk `fetchIncomingOrders` aman dari ambiguitas FK `profiles`, `markOrderAsPacked`, `submitTrackingAndShip` patuh RLS, serta penyimpanan pengaturan kurir & Mode Liburan via lazy table SQLite `seller_store_settings` dibungkus `!kIsWeb` dan fallback in-memory di Web).
+> 3. Provider (`SellerOrdersProvider` dengan filter status, ringkasan hitungan, validasi minimal 1 kurir aktif, validasi nomor resi min 5 karakter, dan update reaktif).
+> 4. UI Screen & Widget (`SellerOrderCard`, `StoreCourierSettingsPanel`/`StoreCourierSettingsSheet`, `SellerOrdersScreen` dengan TabBar `Pesanan Masuk` dan `Kurir & Toko`, dialog konfirmasi kemas, modal form input resi, serta akses dari `SellerCatalogScreen`).
+> 5. Dokumentasi AI Log & Verifikasi (append ke `docs/ai_log/anggota4.md`, jalankan `flutter analyze lib/features/seller` dan `flutter test`).
+
+### Daftar File yang Dibuat / Diubah (T12)
+1. `lib/features/seller/models/seller_order.dart` — Enum `SellerOrderStatus` dan model `SellerOrder` sesuai skema `public.orders` beserta formatter Rupiah dan tanggal tanpa `intl`.
+2. `lib/features/seller/models/store_settings.dart` — Model `SellerStoreSettings` dan daftar kurir resmi (`JNE`, `J&T`, `SiCepat`).
+3. `lib/features/seller/repositories/seller_order_repository.dart` — `SellerOrderRepository` dan `SupabaseSellerOrderRepository` (query `orders` + RLS + fallback lookup `products`/`profiles`, serta pengaturan lokal `seller_store_settings` dengan guard `!kIsWeb` dan fallback in-memory untuk Web).
+4. `lib/features/seller/providers/seller_orders_provider.dart` — `SellerOrdersProvider` (`ChangeNotifier`) untuk manajemen state pesanan masuk, validasi bisnis kurir & resi, serta pengaturan toko.
+5. `lib/features/seller/widgets/seller_order_card.dart` — Kartu pesanan masuk dengan badge status, info produk/pembeli/alamat, nomor resi, dan tombol aksi kontekstual (`Kemas Pesanan`, `Input Resi & Kirim`, `Ubah Resi`).
+6. `lib/features/seller/widgets/store_courier_settings_sheet.dart` — `StoreCourierSettingsPanel` dan `StoreCourierSettingsSheet` untuk pengaturan Mode Liburan, catatan liburan, serta toggle kurir (`JNE`, `J&T`, `SiCepat`).
+7. `lib/features/seller/screens/seller_orders_screen.dart` — `SellerOrdersScreen` dengan `TabBar` (`Pesanan Masuk` & `Kurir & Toko`), banner Mode Liburan, ringkasan status, filter chip, dialog konfirmasi kemas, modal form input resi, loading/empty/error state, dan pull-to-refresh.
+8. `lib/features/seller/screens/seller_catalog_screen.dart` — Menambahkan tombol akses `Pesanan Masuk & Kurir` pada `AppBar` menuju `SellerOrdersScreen`.
+9. `docs/ai_log/anggota4.md` — Menambahkan log interaksi AI untuk task T12 (append).
+
+### Hasil Verifikasi (T12)
+- `flutter analyze lib/features/seller`: 0 error, 0 warning (hanya 7 info `deprecated_member_use` untuk `package:flutter/material.dart` pada file UI yang konsisten dengan seluruh file UI lain di repositori).
+- `flutter test`: Seluruh 10 skenario test pada `test/widget_test.dart` lulus (`All tests passed!`).

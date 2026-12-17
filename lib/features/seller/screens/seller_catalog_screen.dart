@@ -6,6 +6,7 @@ import '../models/seller_product.dart';
 import '../providers/seller_catalog_provider.dart';
 import '../repositories/seller_product_repository.dart';
 import '../widgets/seller_product_card.dart';
+import 'seller_orders_screen.dart';
 import 'seller_product_form_screen.dart';
 
 /// Screen 10: Dashboard Katalog Toko (CRUD + RLS).
@@ -17,12 +18,14 @@ class SellerCatalogScreen extends StatelessWidget {
     this.repository,
     this.onAddProductTap,
     this.onEditProductTap,
+    this.onOrdersTap,
   });
 
   final SellerCatalogProvider? provider;
   final SellerProductRepository? repository;
   final VoidCallback? onAddProductTap;
   final ValueChanged<SellerProduct>? onEditProductTap;
+  final VoidCallback? onOrdersTap;
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +35,7 @@ class SellerCatalogScreen extends StatelessWidget {
         child: _SellerCatalogView(
           onAddProductTap: onAddProductTap,
           onEditProductTap: onEditProductTap,
+          onOrdersTap: onOrdersTap,
         ),
       );
     }
@@ -48,6 +52,7 @@ class SellerCatalogScreen extends StatelessWidget {
       return _SellerCatalogView(
         onAddProductTap: onAddProductTap,
         onEditProductTap: onEditProductTap,
+        onOrdersTap: onOrdersTap,
       );
     }
 
@@ -58,6 +63,7 @@ class SellerCatalogScreen extends StatelessWidget {
       child: _SellerCatalogView(
         onAddProductTap: onAddProductTap,
         onEditProductTap: onEditProductTap,
+        onOrdersTap: onOrdersTap,
       ),
     );
   }
@@ -67,10 +73,24 @@ class _SellerCatalogView extends StatelessWidget {
   const _SellerCatalogView({
     this.onAddProductTap,
     this.onEditProductTap,
+    this.onOrdersTap,
   });
 
   final VoidCallback? onAddProductTap;
   final ValueChanged<SellerProduct>? onEditProductTap;
+  final VoidCallback? onOrdersTap;
+
+  void _openOrdersScreen(BuildContext context) {
+    if (onOrdersTap != null) {
+      onOrdersTap!();
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const SellerOrdersScreen(),
+      ),
+    );
+  }
 
   Future<void> _openProductForm(
     BuildContext context,
@@ -218,6 +238,14 @@ class _SellerCatalogView extends StatelessWidget {
               ),
             ),
             actions: [
+              IconButton(
+                tooltip: 'Pesanan Masuk & Kurir',
+                onPressed: () => _openOrdersScreen(context),
+                icon: const Icon(
+                  Icons.receipt_long_outlined,
+                  color: PreloveColors.textPrimary,
+                ),
+              ),
               IconButton(
                 tooltip: 'Muat ulang',
                 onPressed: provider.isLoading ? null : provider.loadProducts,
