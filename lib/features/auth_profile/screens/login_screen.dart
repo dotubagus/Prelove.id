@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../models/product.dart';
 import '../../../screens/home_screen.dart';
 import '../providers/auth_provider.dart';
+import 'register_screen.dart';
 
 /// Screen 1: Login using Supabase Auth via AuthProvider.
 class LoginScreen extends StatefulWidget {
@@ -68,9 +69,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted || !success) return;
 
-    Navigator.of(context).pushReplacement(
+    Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         builder: (_) => const HomeScreen(),
+      ),
+      (_) => false,
+    );
+  }
+
+  void _goToRegister() {
+    context.read<AuthProvider>().clearError();
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => const RegisterScreen(),
       ),
     );
   }
@@ -272,6 +283,32 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                               ),
                       ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Text(
+                          'Belum punya akun?',
+                          style: TextStyle(
+                            color: PreloveColors.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: isLoading ? null : _goToRegister,
+                          style: TextButton.styleFrom(
+                            foregroundColor: PreloveColors.primary,
+                          ),
+                          child: const Text(
+                            'Daftar',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../features/auth_profile/providers/auth_provider.dart';
+import '../features/auth_profile/screens/login_screen.dart';
+import '../features/auth_profile/screens/profile_screen.dart';
+import '../features/auth_profile/screens/register_screen.dart';
 import '../models/product.dart';
 import '../widgets/category_strip.dart';
 import '../widgets/hero_banner.dart';
@@ -66,6 +71,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final products = _filteredProducts;
+    final authProvider = context.watch<AuthProvider?>();
+    final isAuthenticated = authProvider?.isAuthenticated ?? false;
 
     return Scaffold(
       backgroundColor: PreloveColors.background,
@@ -79,9 +86,40 @@ class _HomeScreenState extends State<HomeScreen> {
                 _searchController.clear();
                 setState(() => _searchQuery = '');
               },
+              isAuthenticated: isAuthenticated,
               onCartTap: () => _showPreviewNotice('Fitur Keranjang'),
-              onLoginTap: () => _showPreviewNotice('Halaman Masuk'),
-              onRegisterTap: () => _showPreviewNotice('Halaman Daftar'),
+              onProfileTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ProfileScreen(),
+                  ),
+                );
+              },
+              onLogoutTap: () async {
+                final provider = context.read<AuthProvider?>();
+                await provider?.logout();
+                if (!context.mounted) return;
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const LoginScreen(),
+                  ),
+                  (_) => false,
+                );
+              },
+              onLoginTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const LoginScreen(),
+                  ),
+                );
+              },
+              onRegisterTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RegisterScreen(),
+                  ),
+                );
+              },
             ),
             const Divider(color: PreloveColors.border, height: 1),
             Expanded(
@@ -229,7 +267,20 @@ class _HomeScreenState extends State<HomeScreen> {
         surfaceTintColor: Colors.transparent,
         elevation: 3,
         height: 64,
-        onDestinationSelected: (index) {
+        onDestinationSelected: (index) async {
+          if (index == 4) {
+            final loggedIn =
+                context.read<AuthProvider?>()?.isAuthenticated ?? false;
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    loggedIn ? const ProfileScreen() : const LoginScreen(),
+              ),
+            );
+            if (!mounted) return;
+            setState(() => _currentNavIndex = 0);
+            return;
+          }
           setState(() => _currentNavIndex = index);
           if (index != 0) {
             const labels = [

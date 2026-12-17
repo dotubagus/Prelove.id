@@ -14,6 +14,9 @@ class PreloveHeader extends StatelessWidget {
     required this.onCartTap,
     required this.onLoginTap,
     required this.onRegisterTap,
+    this.isAuthenticated = false,
+    this.onProfileTap,
+    this.onLogoutTap,
   });
 
   final TextEditingController searchController;
@@ -22,6 +25,9 @@ class PreloveHeader extends StatelessWidget {
   final VoidCallback onCartTap;
   final VoidCallback onLoginTap;
   final VoidCallback onRegisterTap;
+  final bool isAuthenticated;
+  final VoidCallback? onProfileTap;
+  final VoidCallback? onLogoutTap;
 
   @override
   Widget build(BuildContext context) {
@@ -54,51 +60,66 @@ class PreloveHeader extends StatelessWidget {
                 tooltip: 'Keranjang',
                 onTap: onCartTap,
               ),
-              const SizedBox(width: 6),
-              TextButton(
-                onPressed: onLoginTap,
-                style: TextButton.styleFrom(
-                  foregroundColor: PreloveColors.textPrimary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              if (isAuthenticated) ...[
+                const SizedBox(width: 6),
+                _CompactIconAction(
+                  icon: Icons.person_outline_rounded,
+                  tooltip: 'Profil',
+                  onTap: onProfileTap ?? () {},
                 ),
-                child: const Text(
-                  'Masuk',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                const SizedBox(width: 6),
+                _CompactIconAction(
+                  icon: Icons.logout_rounded,
+                  tooltip: 'Keluar',
+                  onTap: onLogoutTap ?? () {},
                 ),
-              ),
-              const SizedBox(width: 4),
-              ElevatedButton(
-                onPressed: onRegisterTap,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: PreloveColors.primary,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+              ] else ...[
+                const SizedBox(width: 6),
+                TextButton(
+                  onPressed: onLoginTap,
+                  style: TextButton.styleFrom(
+                    foregroundColor: PreloveColors.textPrimary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                  child: const Text(
+                    'Masuk',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                child: const Text(
-                  'Daftar',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                const SizedBox(width: 4),
+                ElevatedButton(
+                  onPressed: onRegisterTap,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: PreloveColors.primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text(
+                    'Daftar',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: 10),

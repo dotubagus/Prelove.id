@@ -24,18 +24,55 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Signs out the current user and updates authentication state.
+  Future<void> logout() async {
+    await _repository.signOut();
+    _errorMessage = null;
+    notifyListeners();
+  }
+
   /// Attempts to sign in with [email] and [password].
   /// Returns `true` when login succeeds.
   Future<bool> login({
     required String email,
     required String password,
-  }) async {
+  }) {
+    return _runAuthAction(
+      () => _repository.signInWithEmail(email: email, password: password),
+    );
+  }
+
+  /// Registers a new account and creates the user's initial profile.
+  /// Returns `true` when registration succeeds.
+  Future<bool> register({
+    required String email,
+    required String password,
+    required String fullName,
+    String? username,
+    String? phone,
+    String? address,
+    String? city,
+  }) {
+    return _runAuthAction(
+      () => _repository.registerWithEmail(
+        email: email,
+        password: password,
+        fullName: fullName,
+        username: username,
+        phone: phone,
+        address: address,
+        city: city,
+      ),
+    );
+  }
+
+  Future<bool> _runAuthAction(Future<void> Function() action) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      await _repository.signInWithEmail(email: email, password: password);
+      await action();
       _isLoading = false;
       notifyListeners();
       return true;

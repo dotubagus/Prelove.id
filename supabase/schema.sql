@@ -76,6 +76,13 @@ create table if not exists public.chats (
 );
 
 -- ==========================================
+-- HAK AKSES ROLE (GRANT) UNTUK API SUPABASE
+-- ==========================================
+grant usage on schema public to anon, authenticated;
+grant select on public.profiles, public.products to anon;
+grant select, insert, update, delete on public.profiles, public.products, public.cart_items, public.orders, public.chats to authenticated;
+
+-- ==========================================
 -- AKTIFKAN ROW LEVEL SECURITY (RLS)
 -- ==========================================
 alter table public.profiles enable row level security;
