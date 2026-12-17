@@ -1,0 +1,198 @@
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/wallet_repository.dart';
+import '../models/wallet_models.dart';
+
+/// State management for Screen 13 (Dompet & Mutasi Saldo).
+///
+/// Follows unidirectional architecture:
+/// `WalletScreen -> WalletProvider -> WalletRepository`.
+class WalletProvider extends ChangeNotifier {
+  WalletProvider({WalletRepository? repository})
+      : _repository = repository ?? WalletRepository();
+
+  final WalletRepository _repository;
+
+  WalletSummary _summary = WalletSummary.empty;
+  WalletMutationFilter _selectedFilter = WalletMutationFilter.all;
+
+  bool _isLoading = false;
+  bool _isSubmitting = false;
+  bool _hasLoaded = false;
+  bool _hideBalance = false;
+  String? _errorMessage;
+  String? _actionErrorMessage;
+  bool _disposed = false;
+
+  WalletSummary get summary => _summary;
+  int get activeBalance => _summary.activeBalance;
+  int get pendingBalance => _summary.pendingBalance;
+  int get totalCredit => _summary.totalCredit;
+  int get totalDebit => _summary.totalDebit;
+
+  UnmodifiableListView<WalletMutation> get mutations =>
+      UnmodifiableListView(_summary.mutations);
+
+  WalletMutationFilter get selectedFilter => _selectedFilter;
+  bool get isLoading => _isLoading;
+  bool get isSubmitting => _isSubmitting;
+  bool get hideBalance => _hideBalance;
+  String? get errorMessage => _errorMessage;
+  String? get actionErrorMessage => _actionErrorMessage;
+
+  List<WalletMutation> get filteredMutations =>
+      _summary.mutations.where((m) => _selectedFilter.matches(m)).toList();
+
+  int countForFilter(WalletMutationFilter filter) {
+    if (filter == WalletMutationFilter.all) return _summary.mutations.length;
+    return _summary.mutations.where((m) => filter.matches(m)).length;
+  }
+
+  bool get hasFatalError =>
+      !_isLoading && _errorMessage != null && !_hasLoaded;
+
+  bool get isEmpty =>
+      !_isLoading && !hasFatalError && filteredMutations.isEmpty;
+
+  /// Loads active balance, pending escrow, and mutation history.
+  Future<void> loadWallet({bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      _actionErrorMessage = null;
+      _safeNotify();
+    }
+
+    try {
+      final fetched = await _repository.fetchWalletSummary();
+      _summary = fetched;
+      _hasLoaded = true;
+      _errorMessage = null;
+    } on WalletFailure catch (e) {
+      if (!_hasLoaded) {
+        _errorMessage = e.message;
+      } else {
+        _actionErrorMessage = e.message;
+      }
+    } catch (_) {
+      const fallback =
+          'Terjadi kesalahan saat memuat saldo dompet. Silakan coba lagi.';
+      if (!_hasLoaded) {
+        _errorMessage = fallback;
+      } else {
+        _actionErrorMessage = fallback;
+      }
+    } finally {
+      _isLoading = false;
+      _safeNotify();
+    }
+  }
+
+  /// Updates the active mutation filter (`Semua`, `Masuk`, `Keluar`).
+  void setFilter(WalletMutationFilter filter) {
+    if (_selectedFilter == filter) return;
+    _selectedFilter = filter;
+    _safeNotify();
+  }
+
+  /// Toggles visibility of the balance figure for privacy.
+  void toggleHideBalance() {
+    _hideBalance = !_hideBalance;
+    _safeNotify();
+  }
+
+  /// Records a Top-Up Saldo mutation and updates active balance immediately.
+  Future<WalletMutation?> submitTopUp({
+    required int amount,
+    required String paymentMethod,
+    String? note,
+  }) async {
+    if (_isSubmitting) return null;
+
+    _isSubmitting = true;
+    _actionErrorMessage = null;
+    _safeNotify();
+
+    try {
+      final created = await _repository.recordTopUp(
+        amount: amount,
+        paymentMethod: paymentMethod,
+        note: note,
+      );
+      _summary = WalletSummary.fromMutations([created, ..._summary.mutations]);
+      _hasLoaded = true;
+      _isSubmitting = false;
+      _safeNotify();
+      return created;
+    } on WalletFailure catch (e) {
+      _actionErrorMessage = e.message;
+      _isSubmitting = false;
+      _safeNotify();
+      return null;
+    } catch (_) {
+      _actionErrorMessage = 'Gagal melakukan top-up saldo. Silakan coba lagi.';
+      _isSubmitting = false;
+      _safeNotify();
+      return null;
+    }
+  }
+
+  /// Records a Tarik Saldo mutation and deducts from active balance immediately.
+  Future<WalletMutation?> submitWithdrawal({
+    required int amount,
+    required String bankName,
+    required String accountNumber,
+    required String accountHolder,
+  }) async {
+    if (_isSubmitting) return null;
+
+    _isSubmitting = true;
+    _actionErrorMessage = null;
+    _safeNotify();
+
+    try {
+      final created = await _repository.recordWithdrawal(
+        amount: amount,
+        currentActiveBalance: _summary.activeBalance,
+        bankName: bankName,
+        accountNumber: accountNumber,
+        accountHolder: accountHolder,
+      );
+      _summary = WalletSummary.fromMutations([created, ..._summary.mutations]);
+      _hasLoaded = true;
+      _isSubmitting = false;
+      _safeNotify();
+      return created;
+    } on WalletFailure catch (e) {
+      _actionErrorMessage = e.message;
+      _isSubmitting = false;
+      _safeNotify();
+      return null;
+    } catch (_) {
+      _actionErrorMessage = 'Gagal mengajukan penarikan saldo. Silakan coba lagi.';
+      _isSubmitting = false;
+      _safeNotify();
+      return null;
+    }
+  }
+
+  void clearActionError() {
+    if (_actionErrorMessage == null) return;
+    _actionErrorMessage = null;
+    _safeNotify();
+  }
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
