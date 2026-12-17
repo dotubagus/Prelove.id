@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/env_config.dart';
+import '../../../core/local_db_helper.dart';
 import '../models/product_model.dart';
 
 /// Exception khusus repository katalog dengan pesan ramah pengguna.
@@ -15,11 +17,18 @@ class CatalogRepositoryException implements Exception {
   String toString() => message;
 }
 
-/// Repository untuk mengambil data katalog produk dari Supabase (`public.products`).
+/// Repository untuk mengambil data katalog produk dari Supabase (`public.products`)
+/// serta mengelola wishlist offline pada SQLite (`wishlist_items`).
 class CatalogRepository {
-  CatalogRepository({this.client});
+  CatalogRepository({
+    this.client,
+    LocalDbHelper? localDb,
+  }) : _localDb = localDb ?? LocalDbHelper.instance;
+
+  static const String _wishlistTable = 'wishlist_items';
 
   final SupabaseClient? client;
+  final LocalDbHelper _localDb;
 
   SupabaseClient _resolveClient() {
     if (client != null) {
@@ -155,6 +164,105 @@ class CatalogRepository {
     } catch (_) {
       throw const CatalogRepositoryException(
         'Terjadi kendala saat mencari produk. Silakan coba beberapa saat lagi.',
+      );
+    }
+  }
+
+  /// Mengambil satu produk berdasarkan `id` dari Supabase (`public.products`).
+  Future<ProductModel?> fetchProductById(String productId) async {
+    try {
+      final supabase = _resolveClient();
+      final response = await supabase
+          .from('products')
+          .select()
+          .eq('id', productId)
+          .maybeSingle();
+
+      if (response == null) return null;
+      return ProductModel.fromJson(Map<String, dynamic>.from(response));
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memuat detail produk: ${error.message}'
+            : 'Gagal memuat detail produk dari server.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memuat detail produk.',
+      );
+    }
+  }
+
+  /// Membaca seluruh item wishlist dari tabel SQLite lokal `wishlist_items`.
+  Future<List<WishlistItemModel>> fetchWishlistItems() async {
+    try {
+      final db = await _localDb.database;
+      final rows = await db.query(
+        _wishlistTable,
+        orderBy: 'saved_at DESC',
+      );
+      return rows.map(WishlistItemModel.fromMap).toList();
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Gagal membaca daftar barang disukai dari penyimpanan lokal.',
+      );
+    }
+  }
+
+  /// Memeriksa apakah produk dengan [productId] tersimpan di wishlist lokal.
+  Future<bool> isInWishlist(String productId) async {
+    try {
+      final db = await _localDb.database;
+      final rows = await db.query(
+        _wishlistTable,
+        columns: const <String>['product_id'],
+        where: 'product_id = ?',
+        whereArgs: <Object?>[productId],
+        limit: 1,
+      );
+      return rows.isNotEmpty;
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Gagal memeriksa status wishlist pada penyimpanan lokal.',
+      );
+    }
+  }
+
+  /// Menyimpan produk ke tabel SQLite lokal `wishlist_items`.
+  Future<void> addToWishlist(ProductModel product) async {
+    try {
+      final db = await _localDb.database;
+      final item = WishlistItemModel.fromProduct(product);
+      await db.insert(
+        _wishlistTable,
+        item.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Gagal menyimpan barang ke daftar disukai.',
+      );
+    }
+  }
+
+  /// Menghapus produk dari tabel SQLite lokal `wishlist_items`.
+  Future<void> removeFromWishlist(String productId) async {
+    try {
+      final db = await _localDb.database;
+      await db.delete(
+        _wishlistTable,
+        where: 'product_id = ?',
+        whereArgs: <Object?>[productId],
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Gagal menghapus barang dari daftar disukai.',
       );
     }
   }

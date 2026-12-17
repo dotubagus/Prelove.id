@@ -46,3 +46,31 @@ Melanjutkan fitur katalog pada `lib/features/catalog/` untuk **Pencarian & Filte
 - `lib/features/catalog/screens/search_filter_screen.dart` (baru)
 - `lib/features/catalog/screens/home_catalog_screen.dart` (diubah)
 - `docs/ai_log/anggota2.md` (diubah)
+
+---
+
+## Task T06 — Screen 6: Detail Produk & Wishlist Offline SQLite
+- **Tanggal:** 2026-12-17
+- **Folder Kerja:** `lib/features/catalog/`
+
+### Prompt
+> Baca AGENTS.md, docs/architecture.md, docs/tasks.md, lib/core/local_db_helper.dart, dan supabase/schema.sql. Kerjakan task T06 (Screen 6: Detail Produk & Wishlist Offline SQLite) HANYA di folder lib/features/catalog/ dengan pola Screen -> Provider -> Repository (lanjutkan CatalogRepository dan CatalogProvider yang sudah ada). Buat: (1) ProductDetailScreen yang menampilkan foto produk, judul, harga Rupiah, badge Bisa Nego, kondisi, kategori, kota, stok, deskripsi, tombol Wishlist (ikon hati) yang menyimpan/menghapus data ke tabel wishlist_items di SQLite lokal lewat LocalDbHelper, serta tombol Chat Nego dan Tambah ke Keranjang (beri callback opsional / pesan snackbar sementara agar tidak bergantung pada folder transaction); (2) WishlistScreen (Barang Disukai) yang membaca daftar barang dari tabel wishlist_items SQLite lokal sehingga tetap bisa dibuka saat offline, lengkap dengan empty state 'Belum ada barang disukai' dan tombol hapus wishlist. Hubungkan klik kartu produk di HomeCatalogScreen dan SearchFilterScreen ke ProductDetailScreen, serta ikon hati/wishlist ke WishlistScreen. Wajib ada indikator loading, empty state, dan pesan error. Jangan ubah lib/main.dart atau folder anggota lain. Setelah selesai, catat prompt ini dan daftar file yang diubah ke docs/ai_log/anggota2.md
+
+### Ringkasan Perubahan
+Melanjutkan fitur katalog pada `lib/features/catalog/` untuk **Detail Produk & Wishlist Offline SQLite (T06)** dengan pola `Screen -> Provider -> Repository` (akses `LocalDbHelper` dilakukan sepenuhnya di `CatalogRepository`, bukan di widget):
+1. Menambahkan `WishlistItemModel` pada `product_model.dart` sesuai skema tabel SQLite `wishlist_items`, lengkap dengan `fromMap`, `fromProduct`, `toMap`, `formattedPrice`, dan `toFallbackProduct()` agar detail tetap dapat dibuka saat offline.
+2. Melanjutkan `CatalogRepository` dengan `fetchProductById` (Supabase `products`) serta operasi CRUD SQLite lokal via `LocalDbHelper`: `fetchWishlistItems`, `isInWishlist`, `addToWishlist`, dan `removeFromWishlist`.
+3. Melanjutkan `CatalogProvider` dengan state dan aksi detail produk (`loadProductDetail`, `refreshProductDetail`) serta wishlist offline (`loadWishlist`, `toggleWishlist`, `removeWishlistItem`, `isWishlisted`, `wishlistCount`).
+4. Membuat `ProductDetailScreen` yang menampilkan foto produk, judul, harga Rupiah, badge `Bisa Nego`, kondisi, kategori, kota, stok, deskripsi, tombol Wishlist (ikon hati), tombol `Chat Nego` dan `Tambah ke Keranjang` (callback opsional / SnackBar sementara), serta state loading, empty, dan error.
+5. Membuat `WishlistScreen` (`Barang Disukai`) yang membaca data dari tabel `wishlist_items` SQLite lokal sehingga tetap bisa dibuka saat offline, lengkap dengan banner info offline, empty state `'Belum ada barang disukai'`, tombol hapus wishlist, serta state loading dan error.
+6. Menghubungkan klik kartu produk di `HomeCatalogScreen` dan `SearchFilterScreen` ke `ProductDetailScreen`, serta ikon hati/wishlist (dengan badge jumlah) di header `HomeCatalogScreen` ke `WishlistScreen`.
+
+### Daftar File yang Dibuat / Diubah
+- `lib/features/catalog/models/product_model.dart` (diubah)
+- `lib/features/catalog/repositories/catalog_repository.dart` (diubah)
+- `lib/features/catalog/providers/catalog_provider.dart` (diubah)
+- `lib/features/catalog/screens/product_detail_screen.dart` (baru)
+- `lib/features/catalog/screens/wishlist_screen.dart` (baru)
+- `lib/features/catalog/screens/home_catalog_screen.dart` (diubah)
+- `lib/features/catalog/screens/search_filter_screen.dart` (diubah)
+- `docs/ai_log/anggota2.md` (diubah)

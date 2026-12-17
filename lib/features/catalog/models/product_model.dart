@@ -186,3 +186,84 @@ const List<CatalogCategory> catalogCategories = <CatalogCategory>[
     icon: Icons.wb_sunny_outlined,
   ),
 ];
+
+/// Model item wishlist offline sesuai skema tabel SQLite `wishlist_items`.
+class WishlistItemModel {
+  const WishlistItemModel({
+    required this.productId,
+    required this.title,
+    required this.price,
+    required this.city,
+    required this.condition,
+    this.imageUrl,
+    required this.savedAt,
+  });
+
+  final String productId;
+  final String title;
+  final int price;
+  final String city;
+  final String condition;
+  final String? imageUrl;
+  final DateTime savedAt;
+
+  String get formattedPrice => formatRupiah(price);
+
+  bool get hasImage => imageUrl != null && imageUrl!.trim().isNotEmpty;
+
+  factory WishlistItemModel.fromMap(Map<String, dynamic> map) {
+    return WishlistItemModel(
+      productId: map['product_id']?.toString() ?? '',
+      title: map['title']?.toString() ?? '',
+      price: (map['price'] is num) ? (map['price'] as num).toInt() : 0,
+      city: map['city']?.toString() ?? '',
+      condition: map['condition']?.toString() ?? '',
+      imageUrl: map['image_url']?.toString(),
+      savedAt: DateTime.tryParse(map['saved_at']?.toString() ?? '') ??
+          DateTime.now(),
+    );
+  }
+
+  factory WishlistItemModel.fromProduct(ProductModel product) {
+    return WishlistItemModel(
+      productId: product.id,
+      title: product.title,
+      price: product.price,
+      city: product.city,
+      condition: product.condition,
+      imageUrl: product.imageUrl,
+      savedAt: DateTime.now(),
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return <String, dynamic>{
+      'product_id': productId,
+      'title': title,
+      'price': price,
+      'city': city,
+      'condition': condition,
+      'image_url': imageUrl,
+      'saved_at': savedAt.toIso8601String(),
+    };
+  }
+
+  /// Konversi ke [ProductModel] ringkas agar detail tetap bisa dibuka saat offline.
+  ProductModel toFallbackProduct() {
+    return ProductModel(
+      id: productId,
+      sellerId: '',
+      title: title,
+      description: null,
+      category: 'Fashion Preloved',
+      condition: condition,
+      price: price,
+      isNegotiable: false,
+      city: city,
+      imageUrl: imageUrl,
+      stock: 1,
+      status: 'active',
+      createdAt: savedAt,
+    );
+  }
+}
