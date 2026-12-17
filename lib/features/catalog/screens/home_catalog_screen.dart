@@ -6,6 +6,7 @@ import '../../../widgets/hero_banner.dart';
 import '../models/product_model.dart';
 import '../providers/catalog_provider.dart';
 import '../widgets/catalog_product_card.dart';
+import 'search_filter_screen.dart';
 
 /// Screen 4 (T04): Beranda & Katalog Terbaru.
 ///
@@ -56,6 +57,25 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
     }
   }
 
+  void _openSearchFilter({
+    String? initialCategoryId,
+    bool autoFocusSearch = false,
+  }) {
+    final provider = context.read<CatalogProvider>();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ChangeNotifierProvider<CatalogProvider>.value(
+          value: provider,
+          child: SearchFilterScreen(
+            initialCategoryId: initialCategoryId,
+            onProductTap: widget.onProductTap,
+            autoFocusSearch: autoFocusSearch,
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showComingSoon(String featureName) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -77,7 +97,7 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
           children: [
             _CatalogHeader(
               onSearchTap: widget.onSearchTap ??
-                  () => _showComingSoon('Halaman Pencarian & Filter'),
+                  () => _openSearchFilter(autoFocusSearch: true),
               onCartTap:
                   widget.onCartTap ?? () => _showComingSoon('Fitur Keranjang'),
             ),
@@ -110,7 +130,9 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
                         SliverToBoxAdapter(
                           child: _CatalogCategorySection(
                             selectedCategoryId: provider.selectedCategoryId,
-                            onCategorySelected: provider.selectCategory,
+                            onCategorySelected: (categoryId) {
+                              _openSearchFilter(initialCategoryId: categoryId);
+                            },
                             onClearCategory: provider.clearCategory,
                           ),
                         ),
