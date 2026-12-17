@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/env_config.dart';
 import '../../../core/local_db_helper.dart';
+import '../models/admin_dashboard_models.dart';
 import '../models/product_model.dart';
 
 /// Exception khusus repository katalog dengan pesan ramah pengguna.
@@ -263,6 +264,252 @@ class CatalogRepository {
     } catch (_) {
       throw const CatalogRepositoryException(
         'Gagal menghapus barang dari daftar disukai.',
+      );
+    }
+  }
+
+  /// Memeriksa apakah pengguna yang sedang login memiliki role `admin`.
+  Future<bool> isCurrentUserAdmin() async {
+    try {
+      final supabase = _resolveClient();
+      final user = supabase.auth.currentUser;
+      if (user == null) return false;
+
+      final response = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', user.id)
+          .maybeSingle();
+
+      final role = response?['role']?.toString().trim().toLowerCase();
+      return role == 'admin';
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memeriksa peran akun: ${error.message}'
+            : 'Gagal memeriksa peran akun dari server.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memverifikasi akses admin.',
+      );
+    }
+  }
+
+  /// Mengambil statistik ringkas dan 10 transaksi terbaru untuk Dasbor Admin.
+  Future<AdminDashboardData> fetchAdminDashboardData() async {
+    try {
+      final supabase = _resolveClient();
+
+      final usersCountResponse = await supabase
+          .from('profiles')
+          .select('id')
+          .count(CountOption.exact);
+
+      final activeProductsCountResponse = await supabase
+          .from('products')
+          .select('id')
+          .eq('status', 'active')
+          .count(CountOption.exact);
+
+      final ordersResponse = await supabase
+          .from('orders')
+          .select(
+            'id, invoice_code, total_amount, service_fee, status, created_at',
+          )
+          .order('created_at', ascending: false);
+
+      final orderRows =
+          List<Map<String, dynamic>>.from(ordersResponse as List<dynamic>);
+
+      var platformRevenue = 0;
+      var totalServiceFee = 0;
+      for (final row in orderRows) {
+        final status = row['status']?.toString().toLowerCase() ?? '';
+        if (status != 'cancelled') {
+          platformRevenue += (row['total_amount'] is num)
+              ? (row['total_amount'] as num).toInt()
+              : 0;
+          totalServiceFee += (row['service_fee'] is num)
+              ? (row['service_fee'] as num).toInt()
+              : 0;
+        }
+      }
+
+      final recentOrders =
+          orderRows.take(10).map(AdminRecentOrder.fromJson).toList();
+
+      return AdminDashboardData(
+        stats: AdminDashboardStats(
+          totalUsers: usersCountResponse.count,
+          totalActiveProducts: activeProductsCountResponse.count,
+          totalTransactions: orderRows.length,
+          platformRevenue: platformRevenue,
+          totalServiceFee: totalServiceFee,
+        ),
+        recentOrders: recentOrders,
+      );
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memuat analitik admin: ${error.message}'
+            : 'Gagal memuat analitik admin dari server.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memuat data dasbor admin.',
+      );
+    }
+  }
+
+  /// Mengambil semua produk pasar (semua status) untuk dikelola admin.
+  Future<List<ProductModel>> fetchAllProductsForAdmin({
+    String? query,
+    String? categoryId,
+    String? status,
+  }) async {
+    try {
+      final supabase = _resolveClient();
+      var filterQuery = supabase.from('products').select();
+
+      final trimmedQuery = query?.trim() ?? '';
+      if (trimmedQuery.isNotEmpty) {
+        final safeKeyword = _sanitizePostgrestValue(trimmedQuery);
+        filterQuery = filterQuery.ilike('title', '%$safeKeyword%');
+      }
+
+      if (categoryId != null && categoryId.trim().isNotEmpty) {
+        final category = findCatalogCategoryById(categoryId.trim());
+        final candidates = category != null
+            ? <String>{
+                category.label,
+                category.id,
+                ...category.aliases,
+              }
+            : <String>{categoryId.trim()};
+        final categoryOr = candidates
+            .map((value) => 'category.ilike.${_sanitizePostgrestValue(value)}')
+            .join(',');
+        filterQuery = filterQuery.or(categoryOr);
+      }
+
+      if (status != null && status.trim().isNotEmpty) {
+        filterQuery = filterQuery.eq('status', status.trim().toLowerCase());
+      }
+
+      final response =
+          await filterQuery.order('created_at', ascending: false);
+      final rows = List<Map<String, dynamic>>.from(response as List<dynamic>);
+      return rows.map(ProductModel.fromJson).toList();
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memuat daftar produk pasar: ${error.message}'
+            : 'Gagal memuat daftar produk pasar dari server.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memuat daftar produk pasar.',
+      );
+    }
+  }
+
+  /// Memperbarui status produk (`active`, `sold`, atau `inactive`).
+  Future<ProductModel> updateProductStatus({
+    required String productId,
+    required String status,
+  }) async {
+    final normalizedStatus = status.trim().toLowerCase();
+    if (!catalogProductStatuses.contains(normalizedStatus)) {
+      throw const CatalogRepositoryException('Status produk tidak valid.');
+    }
+
+    try {
+      final supabase = _resolveClient();
+      final response = await supabase
+          .from('products')
+          .update(<String, dynamic>{'status': normalizedStatus})
+          .eq('id', productId)
+          .select()
+          .maybeSingle();
+
+      if (response == null) {
+        throw const CatalogRepositoryException(
+          'Status produk tidak dapat diubah. Pastikan produk tersedia dan akun '
+          'memiliki izin admin (RLS).',
+        );
+      }
+
+      return ProductModel.fromJson(Map<String, dynamic>.from(response));
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal mengubah status produk: ${error.message}'
+            : 'Gagal mengubah status produk.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memperbarui status produk.',
+      );
+    }
+  }
+
+  /// Menghapus produk dari tabel `public.products`.
+  Future<void> deleteProduct(String productId) async {
+    try {
+      final supabase = _resolveClient();
+      final response = await supabase
+          .from('products')
+          .delete()
+          .eq('id', productId)
+          .select('id')
+          .maybeSingle();
+
+      if (response == null) {
+        throw const CatalogRepositoryException(
+          'Produk tidak dapat dihapus. Pastikan produk tersedia dan akun '
+          'memiliki izin admin (RLS).',
+        );
+      }
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal menghapus produk: ${error.message}'
+            : 'Gagal menghapus produk.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat menghapus produk.',
       );
     }
   }

@@ -74,3 +74,26 @@ Melanjutkan fitur katalog pada `lib/features/catalog/` untuk **Detail Produk & W
 - `lib/features/catalog/screens/home_catalog_screen.dart` (diubah)
 - `lib/features/catalog/screens/search_filter_screen.dart` (diubah)
 - `docs/ai_log/anggota2.md` (diubah)
+
+---
+
+## Task T15 — Screen 15: Dasbor Admin & Kelola Produk Pasar
+- **Tanggal:** 2026-12-17
+- **Folder Kerja:** `lib/features/catalog/`
+
+### Prompt
+> Baca AGENTS.md, docs/architecture.md, docs/tasks.md, dan supabase/schema.sql. Kerjakan task T15 (Screen 15: Dasbor Admin & Kelola Produk Pasar) HANYA di folder lib/features/catalog/ dengan pola Screen -> Provider -> Repository (lanjutkan CatalogRepository dan buat AdminCatalogProvider serta AdminDashboardScreen). Buat tampilan dengan 2 tab sesuai desain Prelove.id: (1) Tab Dasbor Analitik: 4 kartu statistik (Total User Aktif dari profiles, Total Produk Aktif dari products, Total Transaksi & Pendapatan Platform dari orders) ditambah daftar 10 Transaksi Terbaru (No. Order, Total Harga, Status); (2) Tab Kelola Produk Pasar: kolom pencarian nama produk, filter Kategori, filter Status (active, sold, inactive), daftar semua produk beserta nama kategori, harga, badge status, dan tombol aksi Nonaktifkan/Aktifkan serta Hapus (dengan dialog konfirmasi sebelum hapus). Wajib ada pengecekan role admin, indikator loading, empty state, dan pesan error ramah pengguna. Jangan ubah lib/main.dart atau folder anggota lain. Setelah selesai, catat prompt ini dan daftar file yang diubah ke docs/ai_log/anggota2.md
+
+### Ringkasan Perubahan
+Mengimplementasikan **Dasbor Admin & Kelola Produk Pasar (T15)** di `lib/features/catalog/` mengikuti pola `Screen -> Provider -> Repository` tanpa mengubah `lib/main.dart`, `supabase/schema.sql`, maupun folder anggota lain:
+1. Membuat `admin_dashboard_models.dart` berisi `AdminDashboardStats`, `AdminRecentOrder`, `AdminDashboardData`, `catalogProductStatuses`, serta helper label status (`formatProductStatusLabel` dan `formatOrderStatusLabel`).
+2. Melanjutkan `CatalogRepository` dengan `isCurrentUserAdmin`, `fetchAdminDashboardData` (menghitung total user `profiles`, produk aktif `products`, total transaksi & pendapatan platform `orders`, serta 10 transaksi terbaru), `fetchAllProductsForAdmin`, `updateProductStatus`, dan `deleteProduct`.
+3. Membuat `AdminCatalogProvider` (`ChangeNotifier`) untuk mengelola pengecekan role admin, state Tab Dasbor Analitik, state Tab Kelola Produk Pasar, filter pencarian/kategori/status, proteksi *race condition*, serta aksi *toggle* status dan hapus produk.
+4. Membuat `AdminDashboardScreen` dengan 2 tab: **Dasbor Analitik** (4 kartu statistik + 10 transaksi terbaru) dan **Kelola Produk Pasar** (pencarian nama produk, filter kategori, filter status `active`/`sold`/`inactive`, daftar produk beserta kategori, harga, badge status, tombol `Nonaktifkan`/`Aktifkan`, dan tombol `Hapus` dengan dialog konfirmasi), lengkap dengan pengecekan role admin (`Akses Khusus Admin`), indikator loading, empty state, dan error state ramah pengguna.
+
+### Daftar File yang Dibuat / Diubah
+- `lib/features/catalog/models/admin_dashboard_models.dart` (baru)
+- `lib/features/catalog/repositories/catalog_repository.dart` (diubah)
+- `lib/features/catalog/providers/admin_catalog_provider.dart` (baru)
+- `lib/features/catalog/screens/admin_dashboard_screen.dart` (baru)
+- `docs/ai_log/anggota2.md` (diubah)
