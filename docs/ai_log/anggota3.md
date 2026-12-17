@@ -32,3 +32,31 @@
   - Verifikasi widget & provider T07 (loading state, empty state, validasi & pengiriman tawaran nego, error state + retry, serta persetujuan tawaran yang memicu notifikasi lokal & badge deal): 3/3 skenario lulus.
 
 ### Verifikasi Mahasiswa
+
+---
+
+## Log 2 — T08: Screen 8 Keranjang Belanja (Checkbox, Pilih Semua, Subtotal, Biaya Layanan, PPN 11%, Total Harga)
+- **Tanggal:** 2026-12-17
+- **Task:** `T08` (`lib/features/transaction/`)
+- **Prompt:**
+  > Baca AGENTS.md, docs/architecture.md, dan docs/tasks.md. Kerjakan task T08 (Screen 8: Keranjang Belanja dari tabel Supabase cart_items, lengkap dengan checkbox per barang, checkbox Pilih Semua, serta perhitungan otomatis subtotal, biaya layanan, PPN 11%, dan total harga) hanya di folder lib/features/transaction/ dengan pola Screen -> Provider -> Repository. Sertakan loading, empty state, dan error state. Jangan ubah folder anggota lain atau lib/main.dart, dan catat prompt ini beserta daftar file yang diubah ke docs/ai_log/anggota3.md.
+- **Ringkasan Implementasi:**
+  - Menerapkan arsitektur satu arah `CartScreen -> CartProvider -> CartRepository` khusus di `lib/features/transaction/`.
+  - Membaca dan mengelola data keranjang dari tabel Supabase `public.cart_items` (termasuk join detail `products`, profil penjual, serta dukungan harga hasil nego `agreed_price`) dengan kepatuhan penuh pada RLS dan `EnvConfig`.
+  - Menyediakan checkbox per barang (`CartItemCard`), checkbox **Pilih Semua** dengan penghitung item terpilih, stepper ubah jumlah sesuai batas stok, serta fitur hapus per item maupun hapus barang terpilih.
+  - Menyediakan panel ringkasan pembayaran otomatis (`CartSummaryPanel`) yang menghitung **Subtotal**, **Biaya Layanan (2%)**, **PPN (11%)**, dan **Total Harga** secara real-time berdasarkan item yang dicentang dan jumlahnya, plus tombol Checkout dengan callback siap sambung ke T09.
+  - Menyertakan loading state, empty state, error state dengan tombol "Coba Lagi", serta banner error aksi non-fatal agar daftar keranjang tetap terjaga saat terjadi galat pembaruan.
+- **Daftar File yang Dibuat / Diubah:**
+  - `lib/features/transaction/models/cart_models.dart` (`CartProduct`, `CartItem`, `CartPriceSummary`)
+  - `lib/features/transaction/data/cart_repository.dart` (`CartRepository`, `CartFailure` untuk query/upsert/update/delete `public.cart_items`)
+  - `lib/features/transaction/providers/cart_provider.dart` (`CartProvider` berbasis `ChangeNotifier`)
+  - `lib/features/transaction/widgets/cart_item_card.dart` (`CartItemCard` dengan checkbox per item, harga nego, stepper jumlah, hapus item)
+  - `lib/features/transaction/widgets/cart_summary_panel.dart` (`CartSummaryPanel` untuk rincian subtotal, biaya layanan 2%, PPN 11%, total harga, dan tombol checkout)
+  - `lib/features/transaction/screens/cart_screen.dart` (`CartScreen` dengan header Pilih Semua, loading, empty, dan error state)
+  - `docs/ai_log/anggota3.md` (penambahan log interaksi AI T08)
+- **Hasil Verifikasi Teknis (Otomatis):**
+  - `flutter analyze --no-pub`: `No issues found!`
+  - `flutter test --no-pub`: `All tests passed!` (10/10 tes bawaan lulus)
+  - Verifikasi widget & provider T08 (loading state, empty state, error state + retry, checkbox per barang, checkbox Pilih Semua, stepper jumlah, dan akurasi perhitungan subtotal + biaya layanan 2% + PPN 11% + total harga): 3/3 skenario lulus.
+
+### Verifikasi Mahasiswa
