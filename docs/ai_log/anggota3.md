@@ -60,3 +60,31 @@
   - Verifikasi widget & provider T08 (loading state, empty state, error state + retry, checkbox per barang, checkbox Pilih Semua, stepper jumlah, dan akurasi perhitungan subtotal + biaya layanan 2% + PPN 11% + total harga): 3/3 skenario lulus.
 
 ### Verifikasi Mahasiswa
+
+---
+
+## Log 3 — T13: Screen 13 Dompet & Mutasi Saldo (Saldo Aktif, Top-Up/Tarik Saldo, Riwayat Mutasi Masuk/Keluar)
+- **Tanggal:** 2026-12-18
+- **Task:** `T13` (`lib/features/transaction/`)
+- **Prompt:**
+  > Baca AGENTS.md, docs/architecture.md, dan docs/tasks.md. Kerjakan task T13 (Screen 13: Dompet & Mutasi Saldo, mencakup tampilan saldo aktif, tombol top-up/tarik saldo jika ada di spesifikasi, dan daftar riwayat mutasi masuk/keluar sesuai skema Supabase di docs) hanya di folder lib/features/transaction/ dengan pola Screen -> Provider -> Repository. Sertakan loading, empty state, dan error state. Jangan ubah folder anggota lain atau lib/main.dart, dan catat prompt ini beserta daftar file yang diubah ke docs/ai_log/anggota3.md.
+- **Ringkasan Implementasi:**
+  - Menerapkan arsitektur satu arah `WalletScreen -> WalletProvider -> WalletRepository` khusus di `lib/features/transaction/`.
+  - Memetakan mutasi masuk (penjualan selesai & dana tertahan escrow dari `seller_id`) dan mutasi keluar (pembelian pesanan dari `buyer_id`) secara langsung dari tabel Supabase `public.orders` sesuai RLS di `supabase/schema.sql` dan `EnvConfig`, tanpa mengubah skema database utama.
+  - Mendukung fitur **Top-Up Saldo** (pilihan nominal cepat, metode pembayaran, validasi minimal Rp 10.000) dan **Tarik Saldo** (pilihan bank/e-wallet, nomor rekening, nama pemilik, validasi nominal terhadap saldo aktif) yang disimpan lokal via SQLite (`prelove_wallet_local.db`) dan langsung memperbarui saldo aktif serta daftar mutasi.
+  - Menyediakan tampilan kartu **Saldo Aktif Dompet** lengkap dengan toggle privasi sembunyikan saldo, info **Dana Tertahan (Escrow)**, ringkasan **Total Masuk** & **Total Keluar**, filter mutasi **Semua / Masuk / Keluar**, serta **loading state**, **empty state**, dan **error state** dengan tombol "Coba Lagi".
+- **Daftar File yang Dibuat / Diubah:**
+  - `lib/features/transaction/models/wallet_models.dart` (`WalletMutationType`, `WalletMutationCategory`, `WalletMutationFilter`, `WalletMutation`, `WalletSummary`)
+  - `lib/features/transaction/data/wallet_repository.dart` (`WalletRepository`, `WalletFailure` untuk query `public.orders` + penyimpanan lokal Top-Up/Tarik Saldo)
+  - `lib/features/transaction/providers/wallet_provider.dart` (`WalletProvider` berbasis `ChangeNotifier`)
+  - `lib/features/transaction/widgets/wallet_balance_card.dart` (`WalletBalanceCard` untuk kartu saldo aktif, escrow, tombol Top-Up & Tarik Saldo, dan metrik total masuk/keluar)
+  - `lib/features/transaction/widgets/wallet_action_sheets.dart` (`TopUpBottomSheet` & `WithdrawBottomSheet`)
+  - `lib/features/transaction/widgets/wallet_mutation_tile.dart` (`WalletMutationTile` untuk item mutasi masuk/keluar/escrow)
+  - `lib/features/transaction/screens/wallet_screen.dart` (`WalletScreen` lengkap dengan filter Semua/Masuk/Keluar, loading, empty, dan error state)
+  - `docs/ai_log/anggota3.md` (penambahan log interaksi AI T13)
+- **Hasil Verifikasi Teknis (Otomatis):**
+  - `flutter analyze --no-pub`: `No issues found!`
+  - `flutter test --no-pub`: `All tests passed!` (10/10 tes bawaan lulus)
+  - Verifikasi widget & provider T13 (loading state, empty state, top-up saldo, error state + retry, tampilan saldo aktif & escrow, filter Semua/Masuk/Keluar, serta tarik saldo): 2/2 skenario lulus.
+
+### Verifikasi Mahasiswa
