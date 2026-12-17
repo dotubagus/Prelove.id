@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -77,6 +78,14 @@ class _FakeAuthRepository extends AuthRepository {
 }
 
 class _FakeProfileRepository extends ProfileRepository {
+  _FakeProfileRepository({
+    this.failInitialLoad = false,
+    this.locationSuccess = false,
+  });
+
+  bool failInitialLoad;
+  final bool locationSuccess;
+
   UserProfile _profile = const UserProfile(
     id: 'user-1',
     fullName: 'Dewa Putu Bagus',
@@ -86,7 +95,14 @@ class _FakeProfileRepository extends ProfileRepository {
   );
 
   @override
-  Future<UserProfile> fetchCurrentProfile() async => _profile;
+  Future<UserProfile> fetchCurrentProfile() async {
+    if (failInitialLoad) {
+      throw const AuthFailure(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    }
+    return _profile;
+  }
 
   @override
   Future<UserProfile> saveProfile({
@@ -95,6 +111,7 @@ class _FakeProfileRepository extends ProfileRepository {
     String? phone,
     String? city,
     String? address,
+    String? avatarUrl,
   }) async {
     _profile = _profile.copyWith(
       fullName: fullName,
@@ -102,12 +119,32 @@ class _FakeProfileRepository extends ProfileRepository {
       phone: phone,
       city: city,
       address: address,
+      avatarUrl: avatarUrl,
+    );
+    return _profile;
+  }
+
+  @override
+  Future<UserProfile?> pickAndUploadAvatar({
+    required ImageSource source,
+    required String fallbackFullName,
+  }) async {
+    _profile = _profile.copyWith(
+      avatarUrl: 'https://example.com/avatars/user-1/avatar.jpg',
     );
     return _profile;
   }
 
   @override
   Future<LocationLookupResult> detectCurrentLocation() async {
+    if (locationSuccess) {
+      return const LocationLookupResult(
+        city: 'Singaraja',
+        address: 'Jl. Udayana No. 11, Banyuasri, Buleleng',
+        latitude: -8.112,
+        longitude: 115.088,
+      );
+    }
     return const LocationLookupResult(
       errorMessage:
           'Izin lokasi ditolak. Silakan isi kota dan alamat pengiriman secara manual.',
@@ -474,10 +511,21 @@ void main() {
     expect(find.byType(ProfileScreen), findsOneWidget);
     expect(find.text('bagus@gmail.com'), findsOneWidget);
     expect(find.text('Tentang Tim Prelove.id'), findsOneWidget);
-    expect(find.text('I Made Duta Aryawan'), findsOneWidget);
+    expect(find.textContaining('2415051023'), findsOneWidget);
+    expect(find.textContaining('2415051044'), findsOneWidget);
+    expect(find.textContaining('2415051026'), findsOneWidget);
+    expect(find.textContaining('2415051073'), findsOneWidget);
+
+    // Ganti foto menampilkan pilihan Kamera & Galeri
+    await tester.tap(find.text('Ganti Foto'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ambil Foto dari Kamera'), findsOneWidget);
+    expect(find.text('Pilih dari Galeri'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Pilih dari Galeri'))).pop();
+    await tester.pumpAndSettle();
 
     // GPS ditolak tidak crash dan tampilkan fallback manual
-    await tester.tap(find.text('Deteksi GPS'));
+    await tester.tap(find.text('Gunakan lokasi saya'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -496,6 +544,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text('Profil dan alamat pengiriman berhasil disimpan.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'ProfileScreen mengisi kota/alamat dari GPS+Geocoding dan menangani gagal koneksi',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repo = _FakeProfileRepository(
+      failInitialLoad: true,
+      locationSuccess: true,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>(
+            create: (_) => AuthProvider(
+              repository: _FakeAuthRepository(activeSession: true),
+            ),
+          ),
+          ChangeNotifierProvider<ProfileProvider>(
+            create: (_) => ProfileProvider(repository: repo),
+          ),
+        ],
+        child: const MaterialApp(home: ProfileScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Gagal koneksi awal menampilkan pesan + tombol Coba Lagi
+    expect(find.text('Coba Lagi'), findsOneWidget);
+    repo.failInitialLoad = false;
+    await tester.tap(find.text('Coba Lagi'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Gunakan lokasi saya'), findsOneWidget);
+    await tester.tap(find.text('Gunakan lokasi saya'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Singaraja'), findsOneWidget);
+    expect(
+      find.text('Jl. Udayana No. 11, Banyuasri, Buleleng'),
       findsOneWidget,
     );
   });
