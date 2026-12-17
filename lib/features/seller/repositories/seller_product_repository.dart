@@ -5,9 +5,15 @@ import '../models/seller_product.dart';
 
 /// Exception khusus operasi repository katalog seller.
 class SellerRepositoryException implements Exception {
-  const SellerRepositoryException(this.message);
+  const SellerRepositoryException(
+    this.message, {
+    this.isNetworkError = false,
+    this.isAuthError = false,
+  });
 
   final String message;
+  final bool isNetworkError;
+  final bool isAuthError;
 
   @override
   String toString() => message;
