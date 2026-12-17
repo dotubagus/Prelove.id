@@ -60,3 +60,31 @@
   - Verifikasi widget & provider T08 (loading state, empty state, error state + retry, checkbox per barang, checkbox Pilih Semua, stepper jumlah, dan akurasi perhitungan subtotal + biaya layanan 2% + PPN 11% + total harga): 3/3 skenario lulus.
 
 ### Verifikasi Mahasiswa
+
+---
+
+## Log 3 — T09: Screen 9 Checkout (Alamat, Kurir JNE/J&T/SiCepat) & Riwayat Pesanan
+- **Tanggal:** 2026-12-17
+- **Task:** `T09` (`lib/features/transaction/`)
+- **Prompt:**
+  > Baca AGENTS.md, docs/architecture.md, dan docs/tasks.md. Kerjakan task T09 (Screen 9: Checkout & Riwayat Pesanan, meliputi pilih alamat pengiriman, pilih kurir JNE/J&T/SiCepat, simpan pesanan ke tabel Supabase orders, dan tampilkan tab Riwayat Pesanan dengan status Semua, Belum Bayar, Dikemas, Dikirim, Selesai) hanya di folder lib/features/transaction/ dengan pola Screen -> Provider -> Repository. Sertakan loading, empty state, dan error state. Jangan ubah folder anggota lain atau lib/main.dart, dan catat prompt ini beserta daftar file yang diubah ke docs/ai_log/anggota3.md.
+- **Ringkasan Implementasi:**
+  - Menerapkan arsitektur satu arah `CheckoutOrderScreen -> CheckoutOrderProvider -> OrderRepository` khusus di `lib/features/transaction/`.
+  - Menyediakan 2 tab utama (**Checkout** dan **Riwayat Pesanan**) pada `CheckoutOrderScreen`, dengan perpindahan otomatis ke tab **Riwayat Pesanan** setelah pesanan berhasil dibuat.
+  - Pada tab **Checkout**, memuat alamat utama dari `public.profiles` serta mendukung penambahan alamat pengiriman manual lewat bottom sheet, memilih kurir **JNE**, **J&T**, atau **SiCepat** dengan kalkulasi ongkir + subtotal + biaya layanan (2%) + PPN (11%) + total pembayaran secara otomatis, lalu menyimpan pesanan ke tabel Supabase `public.orders` (beserta pembersihan `cart_items` terpilih).
+  - Pada tab **Riwayat Pesanan**, menampilkan daftar pesanan dari `public.orders` dengan filter status **Semua**, **Belum Bayar**, **Dikemas**, **Dikirim**, dan **Selesai**, nomor resi, kurir, alamat, total pembayaran, serta aksi pembeli (*Pesanan Diterima* dan *Batalkan*).
+  - Menyertakan loading state, empty state (termasuk empty state per filter status), error state dengan tombol "Coba Lagi", dan banner error aksi non-fatal.
+- **Daftar File yang Dibuat / Diubah:**
+  - `lib/features/transaction/models/order_models.dart` (`OrderStatus`, `OrderStatusFilter`, `CourierOption` JNE/J&T/SiCepat, `ShippingAddressOption`, `CheckoutCostBreakdown`, `OrderRecord`)
+  - `lib/features/transaction/data/order_repository.dart` (`OrderRepository`, `OrderFailure` untuk query profil alamat, cart checkout, insert/select/update `public.orders`)
+  - `lib/features/transaction/providers/checkout_order_provider.dart` (`CheckoutOrderProvider` berbasis `ChangeNotifier`)
+  - `lib/features/transaction/widgets/checkout_tab_view.dart` (`CheckoutTabView` lengkap dengan pilih/tambah alamat, pilih kurir, rincian biaya, tombol buat pesanan, serta loading/empty/error state)
+  - `lib/features/transaction/widgets/order_history_tab_view.dart` (`OrderHistoryTabView` lengkap dengan filter status Semua/Belum Bayar/Dikemas/Dikirim/Selesai, kartu riwayat pesanan, serta loading/empty/error state)
+  - `lib/features/transaction/screens/checkout_order_screen.dart` (`CheckoutOrderScreen`)
+  - `docs/ai_log/anggota3.md` (penambahan log interaksi AI T09)
+- **Hasil Verifikasi Teknis (Otomatis):**
+  - `flutter analyze --no-pub`: `No issues found!`
+  - `flutter test --no-pub`: `All tests passed!` (10/10 tes bawaan lulus)
+  - Verifikasi widget & provider T09 (pilih alamat, pilih kurir JNE/J&T/SiCepat, simpan ke `orders`, pindah otomatis ke tab Riwayat Pesanan, loading/error+retry/empty state, filter status Semua/Belum Bayar/Dikemas/Dikirim/Selesai, dan konfirmasi Pesanan Diterima): 2/2 skenario lulus.
+
+### Verifikasi Mahasiswa
