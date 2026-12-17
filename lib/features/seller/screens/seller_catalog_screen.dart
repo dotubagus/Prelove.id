@@ -8,6 +8,7 @@ import '../repositories/seller_product_repository.dart';
 import '../widgets/seller_product_card.dart';
 import 'seller_orders_screen.dart';
 import 'seller_product_form_screen.dart';
+import 'seller_verification_screen.dart';
 
 /// Screen 10: Dashboard Katalog Toko (CRUD + RLS).
 /// Mengikuti alur satu arah: Screen -> Provider -> Repository.
@@ -19,6 +20,7 @@ class SellerCatalogScreen extends StatelessWidget {
     this.onAddProductTap,
     this.onEditProductTap,
     this.onOrdersTap,
+    this.onVerificationTap,
   });
 
   final SellerCatalogProvider? provider;
@@ -26,6 +28,7 @@ class SellerCatalogScreen extends StatelessWidget {
   final VoidCallback? onAddProductTap;
   final ValueChanged<SellerProduct>? onEditProductTap;
   final VoidCallback? onOrdersTap;
+  final VoidCallback? onVerificationTap;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +39,7 @@ class SellerCatalogScreen extends StatelessWidget {
           onAddProductTap: onAddProductTap,
           onEditProductTap: onEditProductTap,
           onOrdersTap: onOrdersTap,
+          onVerificationTap: onVerificationTap,
         ),
       );
     }
@@ -53,6 +57,7 @@ class SellerCatalogScreen extends StatelessWidget {
         onAddProductTap: onAddProductTap,
         onEditProductTap: onEditProductTap,
         onOrdersTap: onOrdersTap,
+        onVerificationTap: onVerificationTap,
       );
     }
 
@@ -64,6 +69,7 @@ class SellerCatalogScreen extends StatelessWidget {
         onAddProductTap: onAddProductTap,
         onEditProductTap: onEditProductTap,
         onOrdersTap: onOrdersTap,
+        onVerificationTap: onVerificationTap,
       ),
     );
   }
@@ -74,11 +80,13 @@ class _SellerCatalogView extends StatelessWidget {
     this.onAddProductTap,
     this.onEditProductTap,
     this.onOrdersTap,
+    this.onVerificationTap,
   });
 
   final VoidCallback? onAddProductTap;
   final ValueChanged<SellerProduct>? onEditProductTap;
   final VoidCallback? onOrdersTap;
+  final VoidCallback? onVerificationTap;
 
   void _openOrdersScreen(BuildContext context) {
     if (onOrdersTap != null) {
@@ -88,6 +96,18 @@ class _SellerCatalogView extends StatelessWidget {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => const SellerOrdersScreen(),
+      ),
+    );
+  }
+
+  void _openVerificationScreen(BuildContext context) {
+    if (onVerificationTap != null) {
+      onVerificationTap!();
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const SellerVerificationScreen(),
       ),
     );
   }
@@ -238,6 +258,14 @@ class _SellerCatalogView extends StatelessWidget {
               ),
             ),
             actions: [
+              IconButton(
+                tooltip: 'Verifikasi Seller',
+                onPressed: () => _openVerificationScreen(context),
+                icon: const Icon(
+                  Icons.verified_user_outlined,
+                  color: PreloveColors.textPrimary,
+                ),
+              ),
               IconButton(
                 tooltip: 'Pesanan Masuk & Kurir',
                 onPressed: () => _openOrdersScreen(context),
