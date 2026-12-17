@@ -119,6 +119,35 @@ class CatalogCategory {
   }
 }
 
+/// Opsi pengurutan katalog pada layar Pencarian & Filter (T05).
+enum CatalogSortOption {
+  newest('Terbaru'),
+  lowestPrice('Termurah'),
+  highestPrice('Termahal');
+
+  const CatalogSortOption(this.label);
+
+  final String label;
+}
+
+/// Pilihan kondisi produk sesuai skema tabel `public.products`.
+const List<String> catalogConditions = <String>[
+  'Baru',
+  'Like New',
+  'Baik',
+];
+
+/// Mencari [CatalogCategory] berdasarkan `id`, atau `null` jika tidak ditemukan.
+CatalogCategory? findCatalogCategoryById(String? id) {
+  if (id == null || id.isEmpty) return null;
+  for (final category in catalogCategories) {
+    if (category.id == id) {
+      return category;
+    }
+  }
+  return null;
+}
+
 /// 6 kategori fashion resmi untuk Beranda & Katalog Terbaru (T04).
 const List<CatalogCategory> catalogCategories = <CatalogCategory>[
   CatalogCategory(
