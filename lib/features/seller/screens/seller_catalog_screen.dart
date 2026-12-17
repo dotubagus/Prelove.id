@@ -6,6 +6,7 @@ import '../models/seller_product.dart';
 import '../providers/seller_catalog_provider.dart';
 import '../repositories/seller_product_repository.dart';
 import '../widgets/seller_product_card.dart';
+import 'seller_product_form_screen.dart';
 
 /// Screen 10: Dashboard Katalog Toko (CRUD + RLS).
 /// Mengikuti alur satu arah: Screen -> Provider -> Repository.
@@ -15,18 +16,23 @@ class SellerCatalogScreen extends StatelessWidget {
     this.provider,
     this.repository,
     this.onAddProductTap,
+    this.onEditProductTap,
   });
 
   final SellerCatalogProvider? provider;
   final SellerProductRepository? repository;
   final VoidCallback? onAddProductTap;
+  final ValueChanged<SellerProduct>? onEditProductTap;
 
   @override
   Widget build(BuildContext context) {
     if (provider != null) {
       return ChangeNotifierProvider<SellerCatalogProvider>.value(
         value: provider!,
-        child: _SellerCatalogView(onAddProductTap: onAddProductTap),
+        child: _SellerCatalogView(
+          onAddProductTap: onAddProductTap,
+          onEditProductTap: onEditProductTap,
+        ),
       );
     }
 
@@ -39,22 +45,57 @@ class SellerCatalogScreen extends StatelessWidget {
     }
 
     if (existingProvider != null) {
-      return _SellerCatalogView(onAddProductTap: onAddProductTap);
+      return _SellerCatalogView(
+        onAddProductTap: onAddProductTap,
+        onEditProductTap: onEditProductTap,
+      );
     }
 
     return ChangeNotifierProvider<SellerCatalogProvider>(
       create: (_) => SellerCatalogProvider(
         repository: repository ?? SupabaseSellerProductRepository(),
       )..loadProducts(),
-      child: _SellerCatalogView(onAddProductTap: onAddProductTap),
+      child: _SellerCatalogView(
+        onAddProductTap: onAddProductTap,
+        onEditProductTap: onEditProductTap,
+      ),
     );
   }
 }
 
 class _SellerCatalogView extends StatelessWidget {
-  const _SellerCatalogView({this.onAddProductTap});
+  const _SellerCatalogView({
+    this.onAddProductTap,
+    this.onEditProductTap,
+  });
 
   final VoidCallback? onAddProductTap;
+  final ValueChanged<SellerProduct>? onEditProductTap;
+
+  Future<void> _openProductForm(
+    BuildContext context,
+    SellerCatalogProvider provider, {
+    SellerProduct? product,
+  }) async {
+    if (product == null && onAddProductTap != null) {
+      onAddProductTap!();
+      return;
+    }
+    if (product != null && onEditProductTap != null) {
+      onEditProductTap!(product);
+      return;
+    }
+
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => SellerProductFormScreen(initialProduct: product),
+      ),
+    );
+
+    if (changed == true && context.mounted) {
+      await provider.loadProducts();
+    }
+  }
 
   Future<void> _handleToggleStatus(
     BuildContext context,
@@ -191,18 +232,16 @@ class _SellerCatalogView extends StatelessWidget {
               child: Divider(color: PreloveColors.border, height: 1),
             ),
           ),
-          floatingActionButton: onAddProductTap != null
-              ? FloatingActionButton.extended(
-                  onPressed: onAddProductTap,
-                  backgroundColor: PreloveColors.primary,
-                  foregroundColor: Colors.white,
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text(
-                    'Tambah Produk',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                )
-              : null,
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () => _openProductForm(context, provider),
+            backgroundColor: PreloveColors.primary,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text(
+              'Tambah Produk',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
           body: SafeArea(
             child: _buildBody(context, provider, filtered),
           ),
@@ -313,10 +352,8 @@ class _SellerCatalogView extends StatelessWidget {
                     title: 'Belum ada produk di toko',
                     subtitle:
                         'Produk yang Anda unggah akan tampil di sini agar mudah diaktifkan, dinonaktifkan, atau dihapus.',
-                    actionLabel: onAddProductTap != null
-                        ? 'Tambah Produk'
-                        : 'Muat Ulang',
-                    onAction: onAddProductTap ?? provider.loadProducts,
+                    actionLabel: 'Tambah Produk',
+                    onAction: () => _openProductForm(context, provider),
                   )
                 : filtered.isEmpty
                     ? _EmptyScrollableState(
@@ -341,6 +378,11 @@ class _SellerCatalogView extends StatelessWidget {
                               context,
                               provider,
                               product,
+                            ),
+                            onEditTap: () => _openProductForm(
+                              context,
+                              provider,
+                              product: product,
                             ),
                             onDeleteTap: () => _handleDeleteProduct(
                               context,

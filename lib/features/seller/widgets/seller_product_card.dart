@@ -11,12 +11,14 @@ class SellerProductCard extends StatelessWidget {
     required this.isProcessing,
     required this.onToggleStatus,
     required this.onDeleteTap,
+    this.onEditTap,
   });
 
   final SellerProduct product;
   final bool isProcessing;
   final VoidCallback onToggleStatus;
   final VoidCallback onDeleteTap;
+  final VoidCallback? onEditTap;
 
   @override
   Widget build(BuildContext context) {
@@ -157,6 +159,27 @@ class SellerProductCard extends StatelessWidget {
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: PreloveColors.primary,
+                    ),
+                  ),
+                ),
+              if (onEditTap != null)
+                TextButton.icon(
+                  onPressed: isProcessing ? null : onEditTap,
+                  style: TextButton.styleFrom(
+                    foregroundColor: PreloveColors.textPrimary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  label: const Text(
+                    'Edit',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
