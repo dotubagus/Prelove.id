@@ -2,8 +2,8 @@
 
 | ID | Screen / Task | Penanggung Jawab | Folder Kerja | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| T00 | Setup repo, Supabase schema+RLS, `lib/core/`, dokumen 11B | Dewa Putu Bagus Mahadinata (Ketua) | `lib/core/`, `docs/`, `supabase/` | In Progress |
-| T01 | Screen 1: Login (Supabase Auth, validasi, loading, error) | Dewa Putu Bagus Mahadinata (Ketua) | `lib/features/auth_profile/` | Todo |
+| T00 | Setup repo, Supabase schema+RLS, `lib/core/`, dokumen 11B | Dewa Putu Bagus Mahadinata (Ketua) | `lib/core/`, `docs/`, `supabase/` | Done |
+| T01 | Screen 1: Login (Supabase Auth, validasi, loading, error) | Dewa Putu Bagus Mahadinata (Ketua) | `lib/features/auth_profile/` | Done |
 | T02 | Screen 2: Registrasi (Auth + insert `profiles`) | Dewa Putu Bagus Mahadinata (Ketua) | `lib/features/auth_profile/` | Todo |
 | T03 | Screen 3: Profil, Alamat Pengiriman (GPS + manual), & About Tim | Dewa Putu Bagus Mahadinata (Ketua) | `lib/features/auth_profile/` | Todo |
 | T04 | Screen 4: Beranda & Katalog Terbaru (6 kategori, grid produk) | I Made Duta Aryawan | `lib/features/catalog/` | Todo |
