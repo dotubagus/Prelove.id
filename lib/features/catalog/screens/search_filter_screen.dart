@@ -6,6 +6,7 @@ import '../../../models/product.dart';
 import '../models/product_model.dart';
 import '../providers/catalog_provider.dart';
 import '../widgets/catalog_product_card.dart';
+import 'product_detail_screen.dart';
 
 /// Screen 5 (T05): Pencarian & Filter Katalog.
 ///
@@ -133,16 +134,16 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
     await context.read<CatalogProvider>().resetAllFilters();
   }
 
-  void _showComingSoon(String label) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('$label akan segera tersedia.'),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
+  void _openProductDetail(ProductModel product) {
+    final provider = context.read<CatalogProvider>();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ChangeNotifierProvider<CatalogProvider>.value(
+          value: provider,
+          child: ProductDetailScreen(product: product),
         ),
-      );
+      ),
+    );
   }
 
   String? _validateSinglePriceField(String? value, String fieldLabel) {
@@ -655,7 +656,7 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
                 if (widget.onProductTap != null) {
                   widget.onProductTap!(product);
                 } else {
-                  _showComingSoon('Detail ${product.title}');
+                  _openProductDetail(product);
                 }
               },
             );

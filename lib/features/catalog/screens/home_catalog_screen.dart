@@ -6,7 +6,9 @@ import '../../../widgets/hero_banner.dart';
 import '../models/product_model.dart';
 import '../providers/catalog_provider.dart';
 import '../widgets/catalog_product_card.dart';
+import 'product_detail_screen.dart';
 import 'search_filter_screen.dart';
+import 'wishlist_screen.dart';
 
 /// Screen 4 (T04): Beranda & Katalog Terbaru.
 ///
@@ -17,6 +19,7 @@ class HomeCatalogScreen extends StatefulWidget {
     super.key,
     this.onSearchTap,
     this.onProductTap,
+    this.onWishlistTap,
     this.onCartTap,
     this.onStartSellingTap,
     this.onHowItWorksTap,
@@ -28,6 +31,9 @@ class HomeCatalogScreen extends StatefulWidget {
 
   /// Callback saat kartu produk diketuk (diarahkan ke T06 Detail Produk).
   final ValueChanged<ProductModel>? onProductTap;
+
+  /// Callback opsional saat ikon wishlist pada header diketuk.
+  final VoidCallback? onWishlistTap;
 
   /// Callback opsional saat ikon keranjang pada header diketuk.
   final VoidCallback? onCartTap;
@@ -52,7 +58,9 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
     if (widget.autoLoad) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        context.read<CatalogProvider>().loadProducts();
+        final provider = context.read<CatalogProvider>();
+        provider.loadProducts();
+        provider.loadWishlist();
       });
     }
   }
@@ -71,6 +79,30 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
             onProductTap: widget.onProductTap,
             autoFocusSearch: autoFocusSearch,
           ),
+        ),
+      ),
+    );
+  }
+
+  void _openProductDetail(ProductModel product) {
+    final provider = context.read<CatalogProvider>();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ChangeNotifierProvider<CatalogProvider>.value(
+          value: provider,
+          child: ProductDetailScreen(product: product),
+        ),
+      ),
+    );
+  }
+
+  void _openWishlist() {
+    final provider = context.read<CatalogProvider>();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ChangeNotifierProvider<CatalogProvider>.value(
+          value: provider,
+          child: WishlistScreen(onProductTap: widget.onProductTap),
         ),
       ),
     );
@@ -95,11 +127,18 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _CatalogHeader(
-              onSearchTap: widget.onSearchTap ??
-                  () => _openSearchFilter(autoFocusSearch: true),
-              onCartTap:
-                  widget.onCartTap ?? () => _showComingSoon('Fitur Keranjang'),
+            Selector<CatalogProvider, int>(
+              selector: (_, provider) => provider.wishlistCount,
+              builder: (context, wishlistCount, _) {
+                return _CatalogHeader(
+                  wishlistCount: wishlistCount,
+                  onSearchTap: widget.onSearchTap ??
+                      () => _openSearchFilter(autoFocusSearch: true),
+                  onWishlistTap: widget.onWishlistTap ?? _openWishlist,
+                  onCartTap: widget.onCartTap ??
+                      () => _showComingSoon('Fitur Keranjang'),
+                );
+              },
             ),
             const Divider(color: PreloveColors.border, height: 1),
             Expanded(
@@ -262,7 +301,7 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
                 if (widget.onProductTap != null) {
                   widget.onProductTap!(product);
                 } else {
-                  _showComingSoon('Detail ${product.title}');
+                  _openProductDetail(product);
                 }
               },
             );
@@ -276,11 +315,15 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
 
 class _CatalogHeader extends StatelessWidget {
   const _CatalogHeader({
+    required this.wishlistCount,
     required this.onSearchTap,
+    required this.onWishlistTap,
     required this.onCartTap,
   });
 
+  final int wishlistCount;
   final VoidCallback onSearchTap;
+  final VoidCallback onWishlistTap;
   final VoidCallback onCartTap;
 
   @override
@@ -301,6 +344,24 @@ class _CatalogHeader extends StatelessWidget {
                     fontSize: 21,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.5,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: onWishlistTap,
+                tooltip: 'Barang Disukai',
+                visualDensity: VisualDensity.compact,
+                icon: Badge(
+                  isLabelVisible: wishlistCount > 0,
+                  backgroundColor: PreloveColors.primary,
+                  label: Text(
+                    wishlistCount > 99 ? '99+' : '$wishlistCount',
+                    style: const TextStyle(fontSize: 10),
+                  ),
+                  child: const Icon(
+                    Icons.favorite_border_rounded,
+                    color: PreloveColors.textSecondary,
+                    size: 22,
                   ),
                 ),
               ),

@@ -30,6 +30,15 @@ class CatalogProvider extends ChangeNotifier {
   CatalogSortOption _sortBy = CatalogSortOption.newest;
   int _searchRequestToken = 0;
 
+  // State khusus Detail Produk & Wishlist Offline SQLite (T06).
+  CatalogStatus _detailStatus = CatalogStatus.initial;
+  ProductModel? _selectedProduct;
+  String? _detailErrorMessage;
+  CatalogStatus _wishlistStatus = CatalogStatus.initial;
+  List<WishlistItemModel> _wishlistItems = const <WishlistItemModel>[];
+  Set<String> _wishlistIds = <String>{};
+  String? _wishlistErrorMessage;
+
   CatalogStatus get status => _status;
   String? get selectedCategoryId => _selectedCategoryId;
   String? get errorMessage => _errorMessage;
@@ -68,6 +77,26 @@ class CatalogProvider extends ChangeNotifier {
   /// Kategori yang sedang aktif dipilih pada beranda, atau `null` jika semua.
   CatalogCategory? get selectedCategory =>
       findCatalogCategoryById(_selectedCategoryId);
+
+  CatalogStatus get detailStatus => _detailStatus;
+  ProductModel? get selectedProduct => _selectedProduct;
+  String? get detailErrorMessage => _detailErrorMessage;
+  bool get isDetailLoading => _detailStatus == CatalogStatus.loading;
+  bool get hasDetailError => _detailStatus == CatalogStatus.error;
+  bool get isDetailEmpty =>
+      _detailStatus == CatalogStatus.loaded && _selectedProduct == null;
+
+  CatalogStatus get wishlistStatus => _wishlistStatus;
+  List<WishlistItemModel> get wishlistItems =>
+      List<WishlistItemModel>.unmodifiable(_wishlistItems);
+  String? get wishlistErrorMessage => _wishlistErrorMessage;
+  int get wishlistCount => _wishlistItems.length;
+  bool get isWishlistLoading => _wishlistStatus == CatalogStatus.loading;
+  bool get hasWishlistError => _wishlistStatus == CatalogStatus.error;
+  bool get isWishlistEmpty =>
+      _wishlistStatus == CatalogStatus.loaded && _wishlistItems.isEmpty;
+
+  bool isWishlisted(String productId) => _wishlistIds.contains(productId);
 
   /// Seluruh produk aktif yang berhasil dimuat dari server.
   List<ProductModel> get allProducts => List<ProductModel>.unmodifiable(_allProducts);
@@ -224,5 +253,152 @@ class CatalogProvider extends ChangeNotifier {
     _sortBy = CatalogSortOption.newest;
     _searchErrorMessage = null;
     await executeSearch();
+  }
+
+  /// Memuat detail produk. Jika [initialProduct] diberikan, data langsung
+  /// ditampilkan agar tetap dapat dilihat meskipun sedang offline.
+  Future<void> loadProductDetail({
+    required String productId,
+    ProductModel? initialProduct,
+  }) async {
+    if (initialProduct != null) {
+      _selectedProduct = initialProduct;
+      _detailErrorMessage = null;
+      _detailStatus = CatalogStatus.loaded;
+      notifyListeners();
+      await _syncSingleWishlistStatus(productId);
+      return;
+    }
+
+    _detailStatus = CatalogStatus.loading;
+    _detailErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final product = await _repository.fetchProductById(productId);
+      _selectedProduct = product;
+      _detailStatus = CatalogStatus.loaded;
+      if (product != null) {
+        await _syncSingleWishlistStatus(product.id);
+      }
+    } on CatalogRepositoryException catch (error) {
+      _detailErrorMessage = error.message;
+      _detailStatus = CatalogStatus.error;
+    } catch (_) {
+      _detailErrorMessage =
+          'Terjadi kesalahan yang tidak terduga saat memuat detail produk.';
+      _detailStatus = CatalogStatus.error;
+    }
+
+    notifyListeners();
+  }
+
+  /// Memuat ulang detail produk terbaru dari Supabase (mis. pull-to-refresh).
+  Future<void> refreshProductDetail(String productId) async {
+    _detailStatus = CatalogStatus.loading;
+    _detailErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final product = await _repository.fetchProductById(productId);
+      _selectedProduct = product;
+      _detailStatus = CatalogStatus.loaded;
+      if (product != null) {
+        await _syncSingleWishlistStatus(product.id);
+      }
+    } on CatalogRepositoryException catch (error) {
+      _detailErrorMessage = error.message;
+      _detailStatus = CatalogStatus.error;
+    } catch (_) {
+      _detailErrorMessage =
+          'Terjadi kesalahan yang tidak terduga saat memuat ulang detail produk.';
+      _detailStatus = CatalogStatus.error;
+    }
+
+    notifyListeners();
+  }
+
+  Future<void> _syncSingleWishlistStatus(String productId) async {
+    try {
+      final saved = await _repository.isInWishlist(productId);
+      final updated = Set<String>.from(_wishlistIds);
+      if (saved) {
+        updated.add(productId);
+      } else {
+        updated.remove(productId);
+      }
+      _wishlistIds = updated;
+      notifyListeners();
+    } catch (_) {
+      // Abaikan kegagalan sinkronisasi tunggal agar tidak menutupi tampilan detail.
+    }
+  }
+
+  /// Memuat daftar barang disukai dari SQLite lokal (`wishlist_items`).
+  Future<void> loadWishlist({bool forceRefresh = false}) async {
+    if (_wishlistStatus == CatalogStatus.loading) return;
+    if (!forceRefresh && _wishlistStatus == CatalogStatus.loaded) return;
+
+    _wishlistStatus = CatalogStatus.loading;
+    _wishlistErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final items = await _repository.fetchWishlistItems();
+      _wishlistItems = items;
+      _wishlistIds = items.map((item) => item.productId).toSet();
+      _wishlistStatus = CatalogStatus.loaded;
+    } on CatalogRepositoryException catch (error) {
+      _wishlistErrorMessage = error.message;
+      _wishlistStatus = CatalogStatus.error;
+    } catch (_) {
+      _wishlistErrorMessage =
+          'Terjadi kesalahan saat membaca daftar barang disukai.';
+      _wishlistStatus = CatalogStatus.error;
+    }
+
+    notifyListeners();
+  }
+
+  /// Menyimpan atau menghapus [product] dari wishlist SQLite lokal.
+  /// Mengembalikan `true` jika ditambahkan, `false` jika dihapus,
+  /// atau melempar [CatalogRepositoryException] bila operasi lokal gagal.
+  Future<bool> toggleWishlist(ProductModel product) async {
+    final currentlySaved = _wishlistIds.contains(product.id);
+    if (currentlySaved) {
+      await _repository.removeFromWishlist(product.id);
+      _wishlistIds = Set<String>.from(_wishlistIds)..remove(product.id);
+      _wishlistItems = _wishlistItems
+          .where((item) => item.productId != product.id)
+          .toList();
+      if (_wishlistStatus == CatalogStatus.initial) {
+        _wishlistStatus = CatalogStatus.loaded;
+      }
+      notifyListeners();
+      return false;
+    } else {
+      await _repository.addToWishlist(product);
+      final newItem = WishlistItemModel.fromProduct(product);
+      _wishlistIds = Set<String>.from(_wishlistIds)..add(product.id);
+      _wishlistItems = <WishlistItemModel>[
+        newItem,
+        ..._wishlistItems.where((item) => item.productId != product.id),
+      ];
+      if (_wishlistStatus == CatalogStatus.initial) {
+        _wishlistStatus = CatalogStatus.loaded;
+      }
+      notifyListeners();
+      return true;
+    }
+  }
+
+  /// Menghapus satu item dari wishlist SQLite lokal berdasarkan [productId].
+  Future<void> removeWishlistItem(String productId) async {
+    await _repository.removeFromWishlist(productId);
+    _wishlistIds = Set<String>.from(_wishlistIds)..remove(productId);
+    _wishlistItems = _wishlistItems
+        .where((item) => item.productId != productId)
+        .toList();
+    notifyListeners();
   }
 }
