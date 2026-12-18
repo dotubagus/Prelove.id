@@ -189,6 +189,40 @@ class SellerOrdersProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> cancelOrder(SellerOrder order) async {
+    if (order.status != SellerOrderStatus.pending &&
+        order.status != SellerOrderStatus.packed) {
+      _actionErrorMessage =
+          'Hanya pesanan Menunggu atau Dikemas yang dapat dibatalkan.';
+      _safeNotify();
+      return false;
+    }
+    if (_processingOrderIds.contains(order.id)) return false;
+
+    _processingOrderIds.add(order.id);
+    _actionErrorMessage = null;
+    _actionSuccessMessage = null;
+    _safeNotify();
+
+    try {
+      final updated = await _repository.cancelOrder(order);
+      final merged = _mergeOrderLookup(existing: order, updated: updated);
+      _replaceOrder(merged);
+      _actionSuccessMessage =
+          'Pesanan ${order.invoiceCode} dibatalkan dan dana dikembalikan ke pembeli.';
+      return true;
+    } on SellerRepositoryException catch (e) {
+      _actionErrorMessage = e.message;
+      return false;
+    } catch (_) {
+      _actionErrorMessage = 'Gagal membatalkan pesanan.';
+      return false;
+    } finally {
+      _processingOrderIds.remove(order.id);
+      _safeNotify();
+    }
+  }
+
   Future<void> loadStoreSettings() async {
     _isLoadingSettings = true;
     _settingsErrorMessage = null;

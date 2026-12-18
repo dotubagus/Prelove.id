@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../catalog/providers/catalog_provider.dart';
 import '../../../models/product.dart';
 import '../models/seller_product.dart';
 import '../providers/seller_catalog_provider.dart';
@@ -88,16 +89,27 @@ class _SellerCatalogView extends StatelessWidget {
   final VoidCallback? onOrdersTap;
   final VoidCallback? onVerificationTap;
 
-  void _openOrdersScreen(BuildContext context) {
+  void _refreshGlobalCatalog(BuildContext context) {
+    try {
+      context.read<CatalogProvider?>()?.refreshProducts();
+    } on ProviderNotFoundException {
+      // Standalone seller screen in unit tests may not have CatalogProvider.
+    }
+  }
+
+  Future<void> _openOrdersScreen(BuildContext context) async {
     if (onOrdersTap != null) {
       onOrdersTap!();
       return;
     }
-    Navigator.of(context).push<void>(
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => const SellerOrdersScreen(),
       ),
     );
+    if (context.mounted) {
+      _refreshGlobalCatalog(context);
+    }
   }
 
   void _openVerificationScreen(BuildContext context) {
@@ -134,6 +146,9 @@ class _SellerCatalogView extends StatelessWidget {
 
     if (changed == true && context.mounted) {
       await provider.loadProducts();
+      if (context.mounted) {
+        _refreshGlobalCatalog(context);
+      }
     }
   }
 
@@ -147,6 +162,7 @@ class _SellerCatalogView extends StatelessWidget {
     if (!context.mounted) return;
 
     if (success) {
+      _refreshGlobalCatalog(context);
       _showSnackBar(
         context,
         'Produk "${product.title}" berhasil $targetLabel.',
@@ -209,6 +225,7 @@ class _SellerCatalogView extends StatelessWidget {
     if (!context.mounted) return;
 
     if (success) {
+      _refreshGlobalCatalog(context);
       _showSnackBar(context, 'Produk "${product.title}" berhasil dihapus.');
     } else {
       _showSnackBar(

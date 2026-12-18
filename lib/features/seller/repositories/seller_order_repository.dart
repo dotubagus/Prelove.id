@@ -7,6 +7,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/env_config.dart';
 import '../../../core/local_db_helper.dart';
+import '../../transaction/data/wallet_repository.dart';
+import '../../transaction/models/chat_models.dart';
 import '../models/seller_order.dart';
 import '../models/store_settings.dart';
 import 'seller_product_repository.dart';
@@ -21,6 +23,8 @@ abstract class SellerOrderRepository {
     required String orderId,
     required String trackingNumber,
   });
+
+  Future<SellerOrder> cancelOrder(SellerOrder order);
 
   Future<SellerStoreSettings> loadStoreSettings();
 
@@ -260,6 +264,84 @@ class SupabaseSellerOrderRepository implements SellerOrderRepository {
       throw const SellerRepositoryException(
         'Gagal memperbarui status pesanan.',
       );
+    }
+  }
+
+  @override
+  Future<SellerOrder> cancelOrder(SellerOrder order) async {
+    final client = _resolveClient();
+    final sellerId = _requireCurrentSellerId(client);
+
+    try {
+      final updated = await client
+          .from('orders')
+          .update({'status': SellerOrderStatus.cancelled.value})
+          .eq('id', order.id)
+          .eq('seller_id', sellerId)
+          .select()
+          .maybeSingle()
+          .timeout(_requestTimeout);
+
+      if (updated == null) {
+        throw const SellerRepositoryException(
+          'Pesanan tidak ditemukan atau Anda tidak memiliki akses untuk membatalkannya.',
+        );
+      }
+
+      try {
+        await client
+            .from('chats')
+            .update({'offer_status': 'rejected'})
+            .eq('product_id', order.productId)
+            .eq('sender_id', order.buyerId)
+            .eq('offer_status', 'accepted');
+      } catch (_) {}
+
+      await WalletRepository(client: client).recordOrderRefund(
+        buyerId: order.buyerId,
+        invoiceCode: order.invoiceCode,
+        amount: order.totalAmount,
+        productTitle: order.displayProductTitle,
+      );
+
+      if (order.buyerId.isNotEmpty) {
+        try {
+          await client.from('notifications').insert({
+            'user_id': order.buyerId,
+            'title': 'Pesanan ${order.invoiceCode} Dibatalkan Penjual',
+            'body':
+                'Pesanan "${order.displayProductTitle}" dibatalkan penjual. Dana ${formatRupiah(order.totalAmount)} dikembalikan ke Dompet User.',
+            'type': 'wallet',
+            'reference_id': order.id,
+          });
+        } catch (_) {}
+      }
+
+      return SellerOrder.fromMap(updated);
+    } on TimeoutException {
+      throw const SellerRepositoryException(
+        'Waktu koneksi habis saat membatalkan pesanan.',
+        isNetworkError: true,
+      );
+    } on PostgrestException catch (e) {
+      throw SellerRepositoryException(
+        _mapPostgrestMessage(e, 'Gagal membatalkan pesanan.'),
+        isNetworkError: _isLikelyNetworkError(e),
+      );
+    } on AuthException catch (e) {
+      throw SellerRepositoryException(
+        'Sesi tidak valid: ${e.message}',
+        isAuthError: true,
+      );
+    } catch (e) {
+      if (e is SellerRepositoryException) rethrow;
+      if (_isLikelyNetworkError(e)) {
+        throw const SellerRepositoryException(
+          'Gangguan koneksi saat membatalkan pesanan.',
+          isNetworkError: true,
+        );
+      }
+      throw const SellerRepositoryException('Gagal membatalkan pesanan.');
     }
   }
 

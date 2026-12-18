@@ -61,12 +61,21 @@ class ChatProductSummary {
   final String status;
   final String? sellerName;
 
+  bool get isSold => status.toLowerCase() != 'active';
+
   factory ChatProductSummary.fromMap(Map<String, dynamic> map) {
     String? sellerName;
     final profileData = map['profiles'];
     if (profileData is Map<String, dynamic>) {
       sellerName = profileData['full_name'] as String?;
     }
+    final parsedStock =
+        map.containsKey('stock') && map['stock'] != null
+            ? _parseInt(map['stock'])
+            : 1;
+    final rawStatus = map['status']?.toString().toLowerCase() ?? 'active';
+    final effectiveStatus =
+        (parsedStock <= 0 && rawStatus == 'active') ? 'sold' : rawStatus;
 
     return ChatProductSummary(
       id: map['id']?.toString() ?? '',
@@ -77,7 +86,7 @@ class ChatProductSummary {
       city: map['city']?.toString() ?? '-',
       isNegotiable: map['is_negotiable'] as bool? ?? false,
       imageUrl: map['image_url'] as String?,
-      status: map['status']?.toString() ?? 'active',
+      status: effectiveStatus,
       sellerName: sellerName ?? map['seller_name'] as String?,
     );
   }
@@ -202,4 +211,35 @@ int _parseInt(dynamic value) {
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value) ?? 0;
   return 0;
+}
+
+/// Summary of an active chat/negotiation thread for the Chat inbox list.
+class ChatThreadSummary {
+  const ChatThreadSummary({
+    required this.productId,
+    required this.counterpartId,
+    required this.counterpartName,
+    required this.productTitle,
+    required this.productPrice,
+    required this.sellerId,
+    required this.lastMessage,
+    required this.lastMessageAt,
+    required this.isLastSenderMe,
+    this.productImageUrl,
+    this.lastOfferPrice,
+    this.lastOfferStatus,
+  });
+
+  final String productId;
+  final String counterpartId;
+  final String counterpartName;
+  final String productTitle;
+  final int productPrice;
+  final String sellerId;
+  final String lastMessage;
+  final DateTime lastMessageAt;
+  final bool isLastSenderMe;
+  final String? productImageUrl;
+  final int? lastOfferPrice;
+  final OfferStatus? lastOfferStatus;
 }

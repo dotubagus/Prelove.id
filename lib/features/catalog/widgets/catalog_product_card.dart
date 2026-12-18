@@ -9,13 +9,16 @@ class CatalogProductCard extends StatelessWidget {
     super.key,
     required this.product,
     required this.onTap,
+    this.negotiatedPrice,
   });
 
   final ProductModel product;
   final VoidCallback onTap;
+  final int? negotiatedPrice;
 
   @override
   Widget build(BuildContext context) {
+    final hasNegoDeal = negotiatedPrice != null && negotiatedPrice! > 0;
     return Material(
       color: PreloveColors.surfaceCard,
       borderRadius: BorderRadius.circular(14),
@@ -37,7 +40,7 @@ class CatalogProductCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     _buildProductImage(),
-                    if (product.isNegotiable)
+                    if (hasNegoDeal || product.isNegotiable)
                       Positioned(
                         top: 8,
                         left: 8,
@@ -47,15 +50,19 @@ class CatalogProductCard extends StatelessWidget {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: PreloveColors.negoBg,
+                            color: hasNegoDeal
+                                ? const Color(0xFFDCFCE7)
+                                : PreloveColors.negoBg,
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: const Text(
-                            'Bisa Nego',
+                          child: Text(
+                            hasNegoDeal ? 'Nego Deal' : 'Bisa Nego',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
-                              color: PreloveColors.negoText,
+                              color: hasNegoDeal
+                                  ? const Color(0xFF15803D)
+                                  : PreloveColors.negoText,
                             ),
                           ),
                         ),
@@ -81,16 +88,47 @@ class CatalogProductCard extends StatelessWidget {
                         ),
                       ),
                       const Spacer(),
-                      Text(
-                        product.formattedPrice,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: PreloveColors.primary,
+                      if (hasNegoDeal)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              formatRupiah(negotiatedPrice!),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF15803D),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                product.formattedPrice,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: PreloveColors.textMuted,
+                                  decoration: TextDecoration.lineThrough,
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          product.formattedPrice,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: PreloveColors.primary,
+                          ),
                         ),
-                      ),
                       const SizedBox(height: 6),
                       Row(
                         children: [

@@ -3,6 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
 import '../../../widgets/hero_banner.dart';
+import '../../../widgets/prelove_logo.dart';
+import '../../transaction/data/notification_repository.dart';
+import '../../transaction/providers/cart_provider.dart';
+import '../../transaction/screens/notification_center_screen.dart';
 import '../models/product_model.dart';
 import '../providers/catalog_provider.dart';
 import '../widgets/catalog_product_card.dart';
@@ -52,6 +56,8 @@ class HomeCatalogScreen extends StatefulWidget {
 }
 
 class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
+  int _unreadNotificationCount = 0;
+
   @override
   void initState() {
     super.initState();
@@ -61,16 +67,34 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
         final provider = context.read<CatalogProvider>();
         provider.loadProducts();
         provider.loadWishlist();
+        _loadUnreadNotifications();
       });
     }
   }
 
-  void _openSearchFilter({
+  Future<void> _loadUnreadNotifications() async {
+    final count = await NotificationRepository().fetchUnreadCount();
+    if (!mounted) return;
+    setState(() => _unreadNotificationCount = count);
+  }
+
+  Future<void> _openNotifications() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const NotificationCenterScreen(),
+      ),
+    );
+    if (mounted && widget.autoLoad) {
+      _loadUnreadNotifications();
+    }
+  }
+
+  Future<void> _openSearchFilter({
     String? initialCategoryId,
     bool autoFocusSearch = false,
-  }) {
+  }) async {
     final provider = context.read<CatalogProvider>();
-    Navigator.of(context).push<void>(
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => ChangeNotifierProvider<CatalogProvider>.value(
           value: provider,
@@ -82,6 +106,9 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
         ),
       ),
     );
+    if (mounted && widget.autoLoad) {
+      provider.refreshProducts();
+    }
   }
 
   void _openProductDetail(ProductModel product) {
@@ -130,8 +157,19 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
             Selector<CatalogProvider, int>(
               selector: (_, provider) => provider.wishlistCount,
               builder: (context, wishlistCount, _) {
+                CartProvider? cartProvider;
+                try {
+                  cartProvider = context.watch<CartProvider>();
+                } on ProviderNotFoundException {
+                  cartProvider = null;
+                }
+                final cartCount = cartProvider?.items.length ?? 0;
+
                 return _CatalogHeader(
                   wishlistCount: wishlistCount,
+                  cartCount: cartCount,
+                  unreadNotificationCount: _unreadNotificationCount,
+                  onNotificationTap: _openNotifications,
                   onSearchTap: widget.onSearchTap ??
                       () => _openSearchFilter(autoFocusSearch: true),
                   onWishlistTap: widget.onWishlistTap ?? _openWishlist,
@@ -162,7 +200,7 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
                             onStartSellingTap: widget.onStartSellingTap ??
                                 () => _showComingSoon('Mulai Berjualan'),
                             onHowItWorksTap: widget.onHowItWorksTap ??
-                                () => _showComingSoon('Panduan Cara Kerja'),
+                                () => HowItWorksSheet.show(context),
                           ),
                         ),
                         const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -297,6 +335,7 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
             final product = products[index];
             return CatalogProductCard(
               product: product,
+              negotiatedPrice: provider.acceptedOfferPriceFor(product.id),
               onTap: () {
                 if (widget.onProductTap != null) {
                   widget.onProductTap!(product);
@@ -316,12 +355,18 @@ class _HomeCatalogScreenState extends State<HomeCatalogScreen> {
 class _CatalogHeader extends StatelessWidget {
   const _CatalogHeader({
     required this.wishlistCount,
+    this.cartCount = 0,
+    this.unreadNotificationCount = 0,
+    required this.onNotificationTap,
     required this.onSearchTap,
     required this.onWishlistTap,
     required this.onCartTap,
   });
 
   final int wishlistCount;
+  final int cartCount;
+  final int unreadNotificationCount;
+  final VoidCallback onNotificationTap;
   final VoidCallback onSearchTap;
   final VoidCallback onWishlistTap;
   final VoidCallback onCartTap;
@@ -336,14 +381,36 @@ class _CatalogHeader extends StatelessWidget {
         children: [
           Row(
             children: [
+              const PreloveLogo(size: 46, borderRadius: 12),
+              const SizedBox(width: 10),
               const Expanded(
                 child: Text(
                   'prelove.id',
                   style: TextStyle(
                     color: PreloveColors.primary,
-                    fontSize: 21,
+                    fontSize: 25,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
+                    letterSpacing: -0.6,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: onNotificationTap,
+                tooltip: 'Notifikasi',
+                visualDensity: VisualDensity.compact,
+                icon: Badge(
+                  isLabelVisible: unreadNotificationCount > 0,
+                  backgroundColor: PreloveColors.primary,
+                  label: Text(
+                    unreadNotificationCount > 99
+                        ? '99+'
+                        : '$unreadNotificationCount',
+                    style: const TextStyle(fontSize: 10),
+                  ),
+                  child: const Icon(
+                    Icons.notifications_outlined,
+                    color: PreloveColors.textSecondary,
+                    size: 22,
                   ),
                 ),
               ),
@@ -369,10 +436,18 @@ class _CatalogHeader extends StatelessWidget {
                 onPressed: onCartTap,
                 tooltip: 'Keranjang',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(
-                  Icons.shopping_cart_outlined,
-                  color: PreloveColors.textSecondary,
-                  size: 22,
+                icon: Badge(
+                  isLabelVisible: cartCount > 0,
+                  backgroundColor: PreloveColors.primary,
+                  label: Text(
+                    cartCount > 99 ? '99+' : '$cartCount',
+                    style: const TextStyle(fontSize: 10),
+                  ),
+                  child: const Icon(
+                    Icons.shopping_cart_outlined,
+                    color: PreloveColors.textSecondary,
+                    size: 22,
+                  ),
                 ),
               ),
             ],

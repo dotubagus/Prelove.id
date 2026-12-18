@@ -16,6 +16,7 @@ class WalletProvider extends ChangeNotifier {
   final WalletRepository _repository;
 
   WalletSummary _summary = WalletSummary.empty;
+  WalletScope _selectedScope = WalletScope.user;
   WalletMutationFilter _selectedFilter = WalletMutationFilter.all;
 
   bool _isLoading = false;
@@ -27,8 +28,12 @@ class WalletProvider extends ChangeNotifier {
   bool _disposed = false;
 
   WalletSummary get summary => _summary;
-  int get activeBalance => _summary.activeBalance;
-  int get pendingBalance => _summary.pendingBalance;
+  WalletScope get selectedScope => _selectedScope;
+  int get userBalance => _summary.userBalance;
+  int get sellerBalance => _summary.sellerBalance;
+  int get activeBalance => _summary.balanceForScope(_selectedScope);
+  int get pendingBalance =>
+      _selectedScope == WalletScope.seller ? _summary.pendingBalance : 0;
   int get totalCredit => _summary.totalCredit;
   int get totalDebit => _summary.totalDebit;
 
@@ -42,12 +47,16 @@ class WalletProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   String? get actionErrorMessage => _actionErrorMessage;
 
+  List<WalletMutation> get scopedMutations =>
+      _summary.mutationsForScope(_selectedScope);
+
   List<WalletMutation> get filteredMutations =>
-      _summary.mutations.where((m) => _selectedFilter.matches(m)).toList();
+      scopedMutations.where((m) => _selectedFilter.matches(m)).toList();
 
   int countForFilter(WalletMutationFilter filter) {
-    if (filter == WalletMutationFilter.all) return _summary.mutations.length;
-    return _summary.mutations.where((m) => filter.matches(m)).length;
+    final scoped = scopedMutations;
+    if (filter == WalletMutationFilter.all) return scoped.length;
+    return scoped.where((m) => filter.matches(m)).length;
   }
 
   bool get hasFatalError =>
@@ -88,6 +97,13 @@ class WalletProvider extends ChangeNotifier {
       _isLoading = false;
       _safeNotify();
     }
+  }
+
+  /// Switches active view between `Dompet User` and `Dompet Seller`.
+  void setScope(WalletScope scope) {
+    if (_selectedScope == scope) return;
+    _selectedScope = scope;
+    _safeNotify();
   }
 
   /// Updates the active mutation filter (`Semua`, `Masuk`, `Keluar`).
@@ -139,12 +155,11 @@ class WalletProvider extends ChangeNotifier {
     }
   }
 
-  /// Records a Tarik Saldo mutation and deducts from active balance immediately.
-  Future<WalletMutation?> submitWithdrawal({
+  /// Deducts Dompet User balance when paying checkout via Wallet.
+  Future<WalletMutation?> payWithUserWallet({
     required int amount,
-    required String bankName,
-    required String accountNumber,
-    required String accountHolder,
+    required String referenceCode,
+    required String productSummary,
   }) async {
     if (_isSubmitting) return null;
 
@@ -153,12 +168,53 @@ class WalletProvider extends ChangeNotifier {
     _safeNotify();
 
     try {
+      final created = await _repository.recordWalletPurchase(
+        amount: amount,
+        currentUserBalance: _summary.userBalance,
+        referenceCode: referenceCode,
+        productSummary: productSummary,
+      );
+      _summary = WalletSummary.fromMutations([created, ..._summary.mutations]);
+      _hasLoaded = true;
+      _isSubmitting = false;
+      _safeNotify();
+      return created;
+    } on WalletFailure catch (e) {
+      _actionErrorMessage = e.message;
+      _isSubmitting = false;
+      _safeNotify();
+      return null;
+    } catch (_) {
+      _actionErrorMessage = 'Gagal memproses pembayaran Dompet User.';
+      _isSubmitting = false;
+      _safeNotify();
+      return null;
+    }
+  }
+
+  /// Records a Tarik Saldo mutation and deducts from active scope balance immediately.
+  Future<WalletMutation?> submitWithdrawal({
+    required int amount,
+    required String bankName,
+    required String accountNumber,
+    required String accountHolder,
+    WalletScope? scope,
+  }) async {
+    if (_isSubmitting) return null;
+    final targetScope = scope ?? _selectedScope;
+
+    _isSubmitting = true;
+    _actionErrorMessage = null;
+    _safeNotify();
+
+    try {
       final created = await _repository.recordWithdrawal(
         amount: amount,
-        currentActiveBalance: _summary.activeBalance,
+        currentActiveBalance: _summary.balanceForScope(targetScope),
         bankName: bankName,
         accountNumber: accountNumber,
         accountHolder: accountHolder,
+        scope: targetScope,
       );
       _summary = WalletSummary.fromMutations([created, ..._summary.mutations]);
       _hasLoaded = true;

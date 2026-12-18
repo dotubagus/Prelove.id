@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
-import '../../../screens/home_screen.dart';
+import '../../../screens/main_navigation_shell.dart';
+import '../../../widgets/prelove_logo.dart';
 import '../providers/auth_provider.dart';
+import '../providers/profile_provider.dart';
 import 'login_screen.dart';
 
 /// Screen 2: Registration with Supabase Auth + initial `profiles` insert.
@@ -157,8 +159,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     if (!mounted || !success) return;
 
+    context.read<ProfileProvider?>()?.reset();
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute<void>(builder: (_) => const HomeScreen()),
+      MaterialPageRoute<void>(builder: (_) => const MainNavigationShell()),
       (_) => false,
     );
   }
@@ -189,12 +192,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    const Center(
+                      child: PreloveLogo(size: 64, borderRadius: 18),
+                    ),
+                    const SizedBox(height: 12),
                     const Text(
                       'prelove.id',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: PreloveColors.primary,
-                        fontSize: 30,
+                        fontSize: 28,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.8,
                       ),

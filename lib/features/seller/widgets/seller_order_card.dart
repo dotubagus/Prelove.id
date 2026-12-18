@@ -11,12 +11,14 @@ class SellerOrderCard extends StatelessWidget {
     required this.isProcessing,
     this.onPackTap,
     this.onTrackingTap,
+    this.onCancelTap,
   });
 
   final SellerOrder order;
   final bool isProcessing;
   final VoidCallback? onPackTap;
   final VoidCallback? onTrackingTap;
+  final VoidCallback? onCancelTap;
 
   @override
   Widget build(BuildContext context) {
@@ -187,40 +189,90 @@ class SellerOrderCard extends StatelessWidget {
   Widget _buildActionButton() {
     switch (order.status) {
       case SellerOrderStatus.pending:
-        return ElevatedButton.icon(
-          onPressed: isProcessing ? null : onPackTap,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: PreloveColors.primary,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (onCancelTap != null) ...[
+              OutlinedButton(
+                onPressed: isProcessing ? null : onCancelTap,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFDC2626),
+                  side: const BorderSide(color: Color(0xFFFCA5A5)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text(
+                  'Batalkan',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            ElevatedButton.icon(
+              onPressed: isProcessing ? null : onPackTap,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: PreloveColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.inventory_2_outlined, size: 17),
+              label: const Text(
+                'Kemas Pesanan',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
             ),
-          ),
-          icon: const Icon(Icons.inventory_2_outlined, size: 17),
-          label: const Text(
-            'Kemas Pesanan',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-          ),
+          ],
         );
       case SellerOrderStatus.packed:
-        return ElevatedButton.icon(
-          onPressed: isProcessing ? null : onTrackingTap,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: PreloveColors.primary,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (onCancelTap != null) ...[
+              OutlinedButton(
+                onPressed: isProcessing ? null : onCancelTap,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFDC2626),
+                  side: const BorderSide(color: Color(0xFFFCA5A5)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text(
+                  'Batalkan',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            ElevatedButton.icon(
+              onPressed: isProcessing ? null : onTrackingTap,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: PreloveColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.local_shipping_outlined, size: 17),
+              label: const Text(
+                'Input Resi & Kirim',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
             ),
-          ),
-          icon: const Icon(Icons.local_shipping_outlined, size: 17),
-          label: const Text(
-            'Input Resi & Kirim',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-          ),
+          ],
         );
       case SellerOrderStatus.shipped:
         return OutlinedButton.icon(

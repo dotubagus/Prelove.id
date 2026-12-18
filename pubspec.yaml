@@ -40,8 +40,9 @@ dependencies:
   path: ^1.9.0
   image_picker: ^1.1.2
   geolocator: ^13.0.1
-  geocoding: ^3.0.0
+  geocoding: ^5.0.0
   flutter_local_notifications: ^17.2.2
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:
@@ -53,6 +54,19 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/prelove_logo.jpg"
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/images/prelove_logo.jpg"
+  web:
+    generate: true
+    image_path: "assets/images/prelove_logo.jpg"
+    background_color: "#FFFFFF"
+    theme_color: "#E05232"
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

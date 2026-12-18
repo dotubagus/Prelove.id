@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../models/seller_verification.dart';
 import '../repositories/seller_product_repository.dart';
@@ -23,6 +24,11 @@ class SellerVerificationProvider extends ChangeNotifier {
   String? _errorMessage;
   String? _actionErrorMessage;
   String? _successMessage;
+  String? _lastNotifiedStatus;
+
+  static final FlutterLocalNotificationsPlugin _notificationsPlugin =
+      FlutterLocalNotificationsPlugin();
+  static bool _notificationsInitialized = false;
 
   Uint8List? _idCardBytes;
   String? _idCardName;
@@ -53,11 +59,15 @@ class SellerVerificationProvider extends ChangeNotifier {
   String? get selfieName => _selfieName;
   String? get selfiePath => _selfiePath;
 
-  /// Aturan sinkronisasi: status `is_verified = true` di `public.profiles`
+  /// Aturan sinkronisasi: status `is_verified = true` atau
+  /// `seller_verification_status == 'rejected'` di `public.profiles`
   /// selalu menang atas status lokal.
   SellerVerificationStatus get effectiveStatus {
     if (_profile?.isVerified == true) {
       return SellerVerificationStatus.verified;
+    }
+    if (_profile?.sellerVerificationStatus.toLowerCase() == 'rejected') {
+      return SellerVerificationStatus.rejected;
     }
     return _request?.status ?? SellerVerificationStatus.notSubmitted;
   }
@@ -130,9 +140,42 @@ class SellerVerificationProvider extends ChangeNotifier {
       final loadedProfile = await _repository.fetchSellerProfileStatus();
       _profile = loadedProfile;
 
-      final loadedRequest =
+      var loadedRequest =
           await _repository.loadVerificationRequest(loadedProfile.id);
+
+      final remoteStatus = loadedProfile.sellerVerificationStatus.toLowerCase();
+      if (remoteStatus == 'rejected' && loadedRequest != null) {
+        loadedRequest = loadedRequest.copyWith(
+          status: SellerVerificationStatus.rejected,
+          reviewNote:
+              'Pengajuan verifikasi seller Anda ditolak oleh Admin. Periksa kembali NPWP/NIK dan Foto KTP lalu ajukan ulang.',
+          updatedAt: DateTime.now(),
+        );
+      } else if (loadedProfile.isVerified && loadedRequest != null) {
+        loadedRequest = loadedRequest.copyWith(
+          status: SellerVerificationStatus.verified,
+          updatedAt: DateTime.now(),
+        );
+      }
+
       _request = loadedRequest;
+
+      if (remoteStatus == 'rejected' && _lastNotifiedStatus != 'rejected') {
+        _lastNotifiedStatus = 'rejected';
+        await _showStatusNotification(
+          title: 'Verifikasi Seller Ditolak oleh Admin',
+          body:
+              'Pengajuan toko Anda perlu diperbaiki. Periksa kembali NPWP/NIK dan Foto KTP lalu ajukan ulang.',
+        );
+      } else if (loadedProfile.isVerified &&
+          _lastNotifiedStatus != 'verified') {
+        _lastNotifiedStatus = 'verified';
+        await _showStatusNotification(
+          title: 'Selamat! Akun Seller Disetujui',
+          body:
+              'Verifikasi toko Anda telah disetujui Admin. Fitur Toko Saya kini aktif.',
+        );
+      }
 
       if (loadedRequest != null) {
         if (loadedRequest.hasIdCardPath) {
@@ -176,8 +219,8 @@ class SellerVerificationProvider extends ChangeNotifier {
     if (fullNameOnId.trim().length < 3) {
       return 'Nama sesuai KTP wajib diisi minimal 3 karakter.';
     }
-    if (!RegExp(r'^\d{16}$').hasMatch(nik.trim())) {
-      return 'NIK wajib berupa tepat 16 digit angka.';
+    if (!RegExp(r'^\d{15,16}$').hasMatch(nik.trim())) {
+      return 'NIK / NPWP wajib berupa 15 hingga 16 digit angka.';
     }
     if (storeName.trim().length < 3) {
       return 'Nama toko wajib diisi minimal 3 karakter.';
@@ -214,7 +257,15 @@ class SellerVerificationProvider extends ChangeNotifier {
   }) async {
     if (_isSubmitting) return false;
 
-    final userId = _profile?.id;
+    var userId = _profile?.id;
+    if (userId == null || userId.isEmpty) {
+      try {
+        _profile = await _repository.fetchSellerProfileStatus();
+        userId = _profile?.id;
+      } catch (_) {
+        userId = null;
+      }
+    }
     if (userId == null || userId.isEmpty) {
       _actionErrorMessage =
           'Sesi pengguna tidak ditemukan. Silakan masuk terlebih dahulu.';
@@ -338,5 +389,38 @@ class SellerVerificationProvider extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     super.dispose();
+  }
+
+  Future<void> _showStatusNotification({
+    required String title,
+    required String body,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      if (!_notificationsInitialized) {
+        const androidSettings =
+            AndroidInitializationSettings('@mipmap/ic_launcher');
+        const settings = InitializationSettings(android: androidSettings);
+        await _notificationsPlugin.initialize(settings);
+        _notificationsInitialized = true;
+      }
+
+      const androidDetails = AndroidNotificationDetails(
+        'prelove_seller_verification',
+        'Status Verifikasi Seller',
+        channelDescription:
+            'Notifikasi pembaruan status verifikasi seller oleh Admin.',
+        importance: Importance.high,
+        priority: Priority.high,
+      );
+      await _notificationsPlugin.show(
+        title.hashCode & 0x7FFFFFFF,
+        title,
+        body,
+        const NotificationDetails(android: androidDetails),
+      );
+    } catch (_) {
+      // Abaikan pada environment unit test atau perangkat tanpa layanan notifikasi.
+    }
   }
 }

@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
+import '../data/midtrans_payment_service.dart';
 import '../models/cart_models.dart';
 import '../models/order_models.dart';
 import '../providers/checkout_order_provider.dart';
+import '../providers/wallet_provider.dart';
+import '../screens/wallet_screen.dart';
 import '../widgets/checkout_tab_view.dart';
+import '../widgets/midtrans_payment_sheet.dart';
 import '../widgets/order_history_tab_view.dart';
 
 /// Screen 9: Checkout (alamat pengiriman & kurir JNE/J&T/SiCepat) & Riwayat Pesanan.
@@ -86,6 +90,12 @@ class _CheckoutOrderViewState extends State<_CheckoutOrderView>
             initialCheckoutItems: widget.initialItems,
             initialAddress: widget.initialAddress,
           );
+      try {
+        Provider.of<WalletProvider>(context, listen: false)
+            .loadWallet(silent: true);
+      } on ProviderNotFoundException {
+        // Abaikan pada widget test terisolasi tanpa WalletProvider.
+      }
     });
   }
 
@@ -97,13 +107,81 @@ class _CheckoutOrderViewState extends State<_CheckoutOrderView>
 
   Future<void> _handleSubmitOrder() async {
     final provider = context.read<CheckoutOrderProvider>();
-    final createdOrders = await provider.submitOrder();
+    final totalAmount = provider.costBreakdown.totalAmount;
+    if (totalAmount <= 0 || !provider.canSubmitOrder) return;
+
+    WalletProvider? walletProvider;
+    try {
+      walletProvider = Provider.of<WalletProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      walletProvider = null;
+    }
+
+    if (provider.paymentMethod == CheckoutPaymentMethod.userWallet) {
+      if (walletProvider == null ||
+          walletProvider.userBalance < totalAmount) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Saldo Dompet User tidak mencukupi. Silakan Top-Up via Midtrans terlebih dahulu.',
+              ),
+              backgroundColor: Colors.redAccent,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+
+      final itemSummary = provider.checkoutItems
+          .map((item) => item.product.title)
+          .take(2)
+          .join(', ');
+      final createdOrders =
+          await provider.submitOrder(initialStatus: OrderStatus.packed);
+      if (!mounted || createdOrders == null || createdOrders.isEmpty) return;
+
+      await walletProvider.payWithUserWallet(
+        amount: totalAmount,
+        referenceCode: createdOrders.first.invoiceCode,
+        productSummary: itemSummary.isNotEmpty
+            ? 'Checkout: $itemSummary'
+            : 'Pembayaran pesanan checkout',
+      );
+      if (!mounted) return;
+
+      final firstInvoice = createdOrders.first.invoiceCode;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Pesanan $firstInvoice berhasil dibayar menggunakan Saldo Dompet User!',
+          ),
+          backgroundColor: PreloveColors.negoText,
+        ),
+      );
+      _tabController.animateTo(1);
+      return;
+    }
+
+    final midtransService = MidtransPaymentService();
+    final paymentResult = await MidtransPaymentSheet.show(
+      context,
+      title: 'Pembayaran Checkout',
+      orderId: midtransService.generateOrderId('PRELOVE'),
+      amount: totalAmount,
+      service: midtransService,
+    );
+    if (!mounted || paymentResult == null) return;
+
+    final createdOrders =
+        await provider.submitOrder(initialStatus: OrderStatus.packed);
     if (!mounted || createdOrders == null || createdOrders.isEmpty) return;
 
     final firstInvoice = createdOrders.first.invoiceCode;
     final message = createdOrders.length == 1
-        ? 'Pesanan $firstInvoice berhasil dibuat!'
-        : '${createdOrders.length} pesanan berhasil dibuat!';
+        ? 'Pesanan $firstInvoice dibayar via ${paymentResult.displayMethod}!'
+        : '${createdOrders.length} pesanan dibayar via ${paymentResult.displayMethod}!';
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -184,6 +262,12 @@ class _CheckoutOrderViewState extends State<_CheckoutOrderView>
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CheckoutOrderProvider>();
+    WalletProvider? walletProvider;
+    try {
+      walletProvider = Provider.of<WalletProvider>(context, listen: true);
+    } on ProviderNotFoundException {
+      walletProvider = null;
+    }
 
     return Scaffold(
       backgroundColor: PreloveColors.surfaceSubtle,
@@ -240,6 +324,16 @@ class _CheckoutOrderViewState extends State<_CheckoutOrderView>
                 CheckoutTabView(
                   provider: provider,
                   onSubmitOrder: _handleSubmitOrder,
+                  userWalletBalance: walletProvider?.userBalance ?? 0,
+                  onOpenWalletTopUp: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const WalletScreen(),
+                      ),
+                    );
+                    if (!mounted) return;
+                    walletProvider?.loadWallet(silent: true);
+                  },
                   onOpenOrdersTab: () => _tabController.animateTo(1),
                 ),
                 OrderHistoryTabView(

@@ -72,9 +72,34 @@ class CartRepository {
           .eq('user_id', userId)
           .order('created_at', ascending: false);
 
-      return (rows as List<dynamic>)
+      final allItems = (rows as List<dynamic>)
           .map((row) => CartItem.fromMap(Map<String, dynamic>.from(row)))
           .toList();
+
+      final unavailableIds = allItems
+          .where((item) => !item.isAvailable)
+          .map((item) => item.id)
+          .where((id) => id.isNotEmpty)
+          .toList();
+      if (unavailableIds.isNotEmpty) {
+        try {
+          await client
+              .from('cart_items')
+              .delete()
+              .eq('user_id', userId)
+              .inFilter('id', unavailableIds);
+        } catch (_) {
+          // Best-effort cleanup; still hide sold items from the UI.
+        }
+      }
+
+      final availableItems =
+          allItems.where((item) => item.isAvailable).toList();
+      return await _applyAcceptedOffersToCartItems(
+        client,
+        userId,
+        availableItems,
+      );
     } catch (e) {
       throw _mapError(
         e,
@@ -97,11 +122,14 @@ class CartRepository {
     }
 
     try {
+      final resolvedAgreedPrice = agreedPrice ??
+          await _lookupAcceptedOfferPrice(client, userId, productId);
+
       final payload = <String, dynamic>{
         'user_id': userId,
         'product_id': productId,
         'quantity': quantity,
-        'agreed_price': ?agreedPrice,
+        'agreed_price': ?resolvedAgreedPrice,
       };
 
       final row = await client
@@ -186,6 +214,94 @@ class CartRepository {
         e,
         fallback: 'Gagal menghapus barang terpilih dari keranjang.',
       );
+    }
+  }
+
+  Future<int?> _lookupAcceptedOfferPrice(
+    SupabaseClient client,
+    String userId,
+    String productId,
+  ) async {
+    try {
+      final row = await client
+          .from('chats')
+          .select('offer_price')
+          .eq('product_id', productId)
+          .eq('offer_status', 'accepted')
+          .or('sender_id.eq.$userId,receiver_id.eq.$userId')
+          .not('offer_price', 'is', null)
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+
+      final raw = row?['offer_price'];
+      if (raw is num && raw > 0) return raw.toInt();
+      if (raw is String) {
+        final parsed = int.tryParse(raw);
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    } catch (_) {
+      // Abaikan jika gagal lookup agar tambah keranjang tetap berjalan.
+    }
+    return null;
+  }
+
+  Future<List<CartItem>> _applyAcceptedOffersToCartItems(
+    SupabaseClient client,
+    String userId,
+    List<CartItem> items,
+  ) async {
+    final missingPriceProductIds = items
+        .where((item) => !item.hasAgreedPrice)
+        .map((item) => item.productId)
+        .toSet()
+        .toList();
+
+    if (missingPriceProductIds.isEmpty) return items;
+
+    try {
+      final chatRows = await client
+          .from('chats')
+          .select('product_id, offer_price')
+          .inFilter('product_id', missingPriceProductIds)
+          .eq('offer_status', 'accepted')
+          .or('sender_id.eq.$userId,receiver_id.eq.$userId')
+          .not('offer_price', 'is', null)
+          .order('created_at', ascending: false);
+
+      final agreedByProduct = <String, int>{};
+      for (final raw in chatRows as List<dynamic>) {
+        final map = Map<String, dynamic>.from(raw);
+        final productId = map['product_id'] as String? ?? '';
+        final priceRaw = map['offer_price'];
+        final price = priceRaw is num
+            ? priceRaw.toInt()
+            : int.tryParse(priceRaw?.toString() ?? '');
+        if (productId.isNotEmpty &&
+            price != null &&
+            price > 0 &&
+            !agreedByProduct.containsKey(productId)) {
+          agreedByProduct[productId] = price;
+        }
+      }
+
+      if (agreedByProduct.isEmpty) return items;
+
+      final updatedItems = <CartItem>[];
+      for (final item in items) {
+        final agreed = agreedByProduct[item.productId];
+        if (!item.hasAgreedPrice && agreed != null) {
+          await client
+              .from('cart_items')
+              .update({'agreed_price': agreed}).eq('id', item.id);
+          updatedItems.add(item.copyWith(agreedPrice: agreed));
+        } else {
+          updatedItems.add(item);
+        }
+      }
+      return updatedItems;
+    } catch (_) {
+      return items;
     }
   }
 

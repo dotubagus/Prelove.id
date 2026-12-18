@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../../models/product.dart';
+import '../../catalog/repositories/review_repository.dart';
 import '../models/chat_models.dart';
 import '../models/order_models.dart';
 import '../providers/checkout_order_provider.dart';
 
 /// Order History tab with status filters:
 /// Semua, Belum Bayar, Dikemas, Dikirim, Selesai.
-class OrderHistoryTabView extends StatelessWidget {
+class OrderHistoryTabView extends StatefulWidget {
   const OrderHistoryTabView({
     super.key,
     required this.provider,
@@ -20,16 +21,70 @@ class OrderHistoryTabView extends StatelessWidget {
   final ValueChanged<OrderRecord> onCancelOrder;
 
   @override
+  State<OrderHistoryTabView> createState() => _OrderHistoryTabViewState();
+}
+
+class _OrderHistoryTabViewState extends State<OrderHistoryTabView> {
+  final Set<String> _reviewedOrderIds = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReviewedOrderIds();
+  }
+
+  Future<void> _loadReviewedOrderIds() async {
+    final ids = await ReviewRepository().fetchReviewedOrderIds();
+    if (!mounted || ids.isEmpty) return;
+    setState(() => _reviewedOrderIds.addAll(ids));
+  }
+
+  Future<void> _handleReviewOrder(OrderRecord order) async {
+    final result = await showDialog<({int rating, String comment})>(
+      context: context,
+      builder: (_) => _ReviewOrderDialog(productTitle: order.productTitle),
+    );
+    if (!mounted || result == null) return;
+
+    try {
+      await ReviewRepository().submitReview(
+        orderId: order.id,
+        productId: order.productId,
+        sellerId: order.sellerId,
+        rating: result.rating,
+        comment: result.comment,
+      );
+      if (!mounted) return;
+      setState(() => _reviewedOrderIds.add(order.id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Terima kasih! Ulasan Anda berhasil disimpan.'),
+          backgroundColor: PreloveColors.negoText,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gagal mengirim ulasan. Coba lagi nanti.'),
+          backgroundColor: Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        _StatusFilterBar(provider: provider),
+        _StatusFilterBar(provider: widget.provider),
         Expanded(child: _buildBody(context)),
       ],
     );
   }
 
   Widget _buildBody(BuildContext context) {
+    final provider = widget.provider;
     // 1. Loading State
     if (provider.isLoadingOrders) {
       return const Center(
@@ -201,11 +256,16 @@ class OrderHistoryTabView extends StatelessWidget {
           return _OrderHistoryCard(
             order: order,
             isUpdating: provider.updatingOrderId == order.id,
+            isReviewed: _reviewedOrderIds.contains(order.id),
             onMarkCompleted: order.status == OrderStatus.shipped
-                ? () => onMarkCompleted(order)
+                ? () => widget.onMarkCompleted(order)
                 : null,
-            onCancelOrder: order.status == OrderStatus.pending
-                ? () => onCancelOrder(order)
+            onCancelOrder: (order.status == OrderStatus.pending ||
+                    order.status == OrderStatus.packed)
+                ? () => widget.onCancelOrder(order)
+                : null,
+            onReviewOrder: order.status == OrderStatus.completed
+                ? () => _handleReviewOrder(order)
                 : null,
           );
         },
@@ -276,14 +336,18 @@ class _OrderHistoryCard extends StatelessWidget {
   const _OrderHistoryCard({
     required this.order,
     required this.isUpdating,
+    this.isReviewed = false,
     this.onMarkCompleted,
     this.onCancelOrder,
+    this.onReviewOrder,
   });
 
   final OrderRecord order;
   final bool isUpdating;
+  final bool isReviewed;
   final VoidCallback? onMarkCompleted;
   final VoidCallback? onCancelOrder;
+  final VoidCallback? onReviewOrder;
 
   @override
   Widget build(BuildContext context) {
@@ -567,6 +631,41 @@ class _OrderHistoryCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                )
+              else if (onReviewOrder != null)
+                SizedBox(
+                  height: 36,
+                  child: isReviewed
+                      ? OutlinedButton.icon(
+                          onPressed: null,
+                          icon: const Icon(Icons.star_rounded, size: 16),
+                          label: const Text(
+                            'Sudah Diulas',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      : ElevatedButton.icon(
+                          onPressed: isUpdating ? null : onReviewOrder,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFF59E0B),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.star_rounded, size: 16),
+                          label: const Text(
+                            'Beri Ulasan',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                 ),
             ],
           ),
@@ -620,5 +719,103 @@ class _OrderHistoryCard extends StatelessWidget {
     final hh = dt.hour.toString().padLeft(2, '0');
     final mm = dt.minute.toString().padLeft(2, '0');
     return '$d/$m/$y • $hh:$mm';
+  }
+}
+
+class _ReviewOrderDialog extends StatefulWidget {
+  const _ReviewOrderDialog({required this.productTitle});
+
+  final String productTitle;
+
+  @override
+  State<_ReviewOrderDialog> createState() => _ReviewOrderDialogState();
+}
+
+class _ReviewOrderDialogState extends State<_ReviewOrderDialog> {
+  int _rating = 5;
+  final TextEditingController _commentController = TextEditingController();
+
+  @override
+  void dispose() {
+    _commentController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(
+        'Beri Ulasan Produk',
+        style: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+          color: PreloveColors.textPrimary,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.productTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: PreloveColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(5, (index) {
+              final star = index + 1;
+              return IconButton(
+                onPressed: () => setState(() => _rating = star),
+                icon: Icon(
+                  star <= _rating
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
+                  color: const Color(0xFFF59E0B),
+                  size: 32,
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _commentController,
+            maxLines: 3,
+            decoration: InputDecoration(
+              hintText: 'Tulis pengalaman belanja Anda (opsional)...',
+              filled: true,
+              fillColor: PreloveColors.surfaceSubtle,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop((
+            rating: _rating,
+            comment: _commentController.text.trim(),
+          )),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: PreloveColors.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+          ),
+          child: const Text('Kirim Ulasan'),
+        ),
+      ],
+    );
   }
 }

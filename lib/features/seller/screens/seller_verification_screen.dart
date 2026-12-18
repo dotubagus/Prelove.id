@@ -82,6 +82,13 @@ class _SellerVerificationViewState extends State<_SellerVerificationView> {
   void initState() {
     super.initState();
     _picker = widget.imagePicker ?? ImagePicker();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final provider = context.read<SellerVerificationProvider>();
+      if (!provider.isLoading) {
+        provider.loadData();
+      }
+    });
   }
 
   @override
@@ -588,7 +595,7 @@ class _SellerVerificationViewState extends State<_SellerVerificationView> {
               },
             ),
             const SizedBox(height: 12),
-            _buildLabel('NIK (16 Digit Angka) *'),
+            _buildLabel('NIK KTP / NPWP (15-16 Digit Angka) *'),
             const SizedBox(height: 6),
             TextFormField(
               controller: _nikController,
@@ -603,8 +610,8 @@ class _SellerVerificationViewState extends State<_SellerVerificationView> {
               ),
               validator: (value) {
                 final trimmed = value?.trim() ?? '';
-                if (!RegExp(r'^\d{16}$').hasMatch(trimmed)) {
-                  return 'NIK wajib tepat 16 digit angka.';
+                if (!RegExp(r'^\d{15,16}$').hasMatch(trimmed)) {
+                  return 'NIK / NPWP wajib 15-16 digit angka.';
                 }
                 return null;
               },

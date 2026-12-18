@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
 import '../models/chat_models.dart';
+import '../providers/cart_provider.dart';
 import '../providers/chat_provider.dart';
 import '../widgets/chat_message_bubble.dart';
 import '../widgets/offer_input_sheet.dart';
@@ -83,6 +84,54 @@ class _ChatNegoViewState extends State<_ChatNegoView> {
   final ScrollController _scrollController = ScrollController();
 
   int _lastMessageCount = 0;
+  bool _isAddingToCart = false;
+
+  Future<void> _handleAddNegotiatedToCart(
+    ChatProductSummary product,
+    int agreedPrice,
+  ) async {
+    if (_isAddingToCart) return;
+
+    CartProvider? cartProvider;
+    try {
+      cartProvider = Provider.of<CartProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      cartProvider = null;
+    }
+
+    if (cartProvider == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Keranjang belum tersedia.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isAddingToCart = true);
+    final added = await cartProvider.addProductToCart(
+      productId: product.id,
+      agreedPrice: agreedPrice,
+    );
+    if (!mounted) return;
+    setState(() => _isAddingToCart = false);
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            added
+                ? '"${product.title}" ditambahkan ke keranjang dengan harga nego ${formatRupiah(agreedPrice)}.'
+                : (cartProvider.actionErrorMessage ??
+                    'Gagal menambahkan ke keranjang.'),
+          ),
+          backgroundColor: added ? PreloveColors.negoText : Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
 
   @override
   void initState() {
@@ -248,11 +297,43 @@ class _ChatNegoViewState extends State<_ChatNegoView> {
       body: Column(
         children: [
           if (product != null)
-            ProductSummaryCard(
-              product: product,
-              acceptedOffer: chatProvider.latestAcceptedOffer,
-              isBusy: chatProvider.isSending || chatProvider.isLoading,
-              onTapOffer: product.isNegotiable ? _handleOpenOfferSheet : null,
+            Builder(
+              builder: (context) {
+                CartProvider? cartProvider;
+                try {
+                  cartProvider = Provider.of<CartProvider>(context, listen: true);
+                } on ProviderNotFoundException {
+                  cartProvider = null;
+                }
+                final acceptedOffer = chatProvider.latestAcceptedOffer;
+                final activeUserId = widget.currentUserIdOverride ??
+                    chatProvider.currentUserId ??
+                    '';
+                final isBuyer =
+                    activeUserId.isNotEmpty && activeUserId != product.sellerId;
+                final isInCart = cartProvider?.items
+                        .any((item) => item.productId == product.id) ??
+                    false;
+
+                return ProductSummaryCard(
+                  product: product,
+                  acceptedOffer: acceptedOffer,
+                  isBusy: chatProvider.isSending || chatProvider.isLoading,
+                  isInCart: isInCart,
+                  isAddingToCart: _isAddingToCart,
+                  onTapOffer: (product.isNegotiable && !product.isSold)
+                      ? _handleOpenOfferSheet
+                      : null,
+                  onAddToCart: (isBuyer &&
+                          !product.isSold &&
+                          acceptedOffer?.offerPrice != null)
+                      ? () => _handleAddNegotiatedToCart(
+                            product,
+                            acceptedOffer!.offerPrice!,
+                          )
+                      : null,
+                );
+              },
             ),
           if (chatProvider.actionErrorMessage != null)
             _ActionErrorBanner(
@@ -266,7 +347,8 @@ class _ChatNegoViewState extends State<_ChatNegoView> {
             controller: _messageController,
             isSending: chatProvider.isSending,
             isDisabled: chatProvider.isLoading || chatProvider.hasFatalError,
-            canMakeOffer: chatProvider.isNegotiable,
+            canMakeOffer:
+                chatProvider.isNegotiable && !(product?.isSold ?? false),
             onSendText: _handleSendText,
             onTapOffer: _handleOpenOfferSheet,
           ),

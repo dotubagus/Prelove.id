@@ -38,6 +38,15 @@ class AuthRepository {
     await client.auth.signOut();
   }
 
+  /// Updates the current user's password via Supabase Auth.
+  Future<void> updatePassword(String newPassword) {
+    return _runAuthOperation((client) async {
+      await client.auth.updateUser(
+        UserAttributes(password: newPassword),
+      );
+    });
+  }
+
   /// Signs in a user using email and password.
   Future<User> signInWithEmail({
     required String email,
@@ -52,6 +61,25 @@ class AuthRepository {
       if (user == null) {
         throw const AuthFailure('Gagal masuk ke akun. Silakan coba lagi.');
       }
+
+      try {
+        final profile = await client
+            .from('profiles')
+            .select('is_blocked')
+            .eq('id', user.id)
+            .maybeSingle();
+        if (profile != null && profile['is_blocked'] == true) {
+          await client.auth.signOut();
+          throw const AuthFailure(
+            'Akun Anda sedang diblokir oleh Admin. Hubungi dukungan pelanggan.',
+          );
+        }
+      } on AuthFailure {
+        rethrow;
+      } catch (_) {
+        // Abaikan jika kolom is_blocked belum ditambahkan di database.
+      }
+
       return user;
     });
   }
@@ -98,6 +126,15 @@ class AuthRepository {
       });
 
       return user;
+    });
+  }
+
+  /// Permanently deletes the current user's account via `delete_own_account` RPC
+  /// and signs out the local session.
+  Future<void> deleteAccount() async {
+    return _runAuthOperation((client) async {
+      await client.rpc('delete_own_account');
+      await client.auth.signOut();
     });
   }
 

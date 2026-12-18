@@ -15,6 +15,7 @@ class CatalogProvider extends ChangeNotifier {
 
   CatalogStatus _status = CatalogStatus.initial;
   List<ProductModel> _allProducts = const <ProductModel>[];
+  Map<String, int> _acceptedOfferPrices = const <String, int>{};
   String? _selectedCategoryId;
   String? _errorMessage;
 
@@ -98,6 +99,9 @@ class CatalogProvider extends ChangeNotifier {
 
   bool isWishlisted(String productId) => _wishlistIds.contains(productId);
 
+  int? acceptedOfferPriceFor(String productId) =>
+      _acceptedOfferPrices[productId];
+
   /// Seluruh produk aktif yang berhasil dimuat dari server.
   List<ProductModel> get allProducts => List<ProductModel>.unmodifiable(_allProducts);
 
@@ -124,7 +128,12 @@ class CatalogProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _allProducts = await _repository.fetchActiveProducts();
+      final results = await Future.wait<dynamic>(<Future<dynamic>>[
+        _repository.fetchActiveProducts(),
+        _repository.fetchAcceptedOfferPricesForCurrentUser(),
+      ]);
+      _allProducts = results[0] as List<ProductModel>;
+      _acceptedOfferPrices = results[1] as Map<String, int>;
       _status = CatalogStatus.loaded;
     } on CatalogRepositoryException catch (error) {
       _errorMessage = error.message;
@@ -139,6 +148,13 @@ class CatalogProvider extends ChangeNotifier {
 
   /// Memuat ulang data katalog dari server (mis. saat pull-to-refresh atau retry).
   Future<void> refreshProducts() => loadProducts(forceRefresh: true);
+
+  /// Memperbarui peta harga nego yang disetujui untuk user yang sedang login.
+  Future<void> refreshAcceptedOffers() async {
+    _acceptedOfferPrices =
+        await _repository.fetchAcceptedOfferPricesForCurrentUser();
+    notifyListeners();
+  }
 
   /// Memilih atau membatalkan pilihan kategori.
   void selectCategory(String? categoryId) {
@@ -217,7 +233,7 @@ class CatalogProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final results = await _repository.searchProducts(
+      final searchFuture = _repository.searchProducts(
         query: _searchQuery,
         categoryId: _filterCategoryId,
         condition: _filterCondition,
@@ -225,9 +241,13 @@ class CatalogProvider extends ChangeNotifier {
         maxPrice: _maxPrice,
         sortBy: _sortBy,
       );
+      final offersFuture = _repository.fetchAcceptedOfferPricesForCurrentUser();
+      final results = await searchFuture;
+      final offers = await offersFuture;
 
       if (requestToken != _searchRequestToken) return;
       _searchResults = results;
+      _acceptedOfferPrices = offers;
       _searchStatus = CatalogStatus.loaded;
     } on CatalogRepositoryException catch (error) {
       if (requestToken != _searchRequestToken) return;

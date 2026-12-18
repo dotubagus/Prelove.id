@@ -31,6 +31,11 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Updates the signed-in user's password.
+  Future<bool> updatePassword(String newPassword) {
+    return _runAuthAction(() => _repository.updatePassword(newPassword));
+  }
+
   /// Attempts to sign in with [email] and [password].
   /// Returns `true` when login succeeds.
   Future<bool> login({
@@ -64,6 +69,10 @@ class AuthProvider extends ChangeNotifier {
         city: city,
       ),
     );
+  }
+
+  Future<bool> deleteAccount() {
+    return _runAuthAction(() => _repository.deleteAccount());
   }
 
   Future<bool> _runAuthAction(Future<void> Function() action) async {

@@ -130,8 +130,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: HeroBanner(
                       onStartSellingTap: () =>
                           _showPreviewNotice('Mulai Berjualan'),
-                      onHowItWorksTap: () =>
-                          _showPreviewNotice('Panduan Cara Kerja'),
+                      onHowItWorksTap: () => HowItWorksSheet.show(context),
                     ),
                   ),
                   const SliverToBoxAdapter(child: SizedBox(height: 24)),

@@ -290,7 +290,7 @@ class ProfileRepository {
         ),
       );
 
-      final placemarks = await placemarkFromCoordinates(
+      final placemarks = await Geocoding().placemarkFromCoordinates(
         position.latitude,
         position.longitude,
       );

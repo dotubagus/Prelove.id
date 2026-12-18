@@ -1,8 +1,10 @@
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/local_db_helper.dart';
 import '../data/chat_notification_service.dart';
 import '../data/chat_repository.dart';
 import '../models/chat_models.dart';
@@ -33,9 +35,14 @@ class ChatProvider extends ChangeNotifier {
 
   bool _isLoading = false;
   bool _isSending = false;
+  bool _isLoadingThreads = false;
   String? _updatingOfferId;
   String? _errorMessage;
   String? _actionErrorMessage;
+  String? _threadsErrorMessage;
+  final List<ChatThreadSummary> _threads = [];
+  final Map<String, DateTime> _readThreadTimestamps = <String, DateTime>{};
+  bool _hasLoadedReadStates = false;
 
   RealtimeChannel? _channel;
   bool _disposed = false;
@@ -47,9 +54,119 @@ class ChatProvider extends ChangeNotifier {
 
   bool get isLoading => _isLoading;
   bool get isSending => _isSending;
+  bool get isLoadingThreads => _isLoadingThreads;
   String? get updatingOfferId => _updatingOfferId;
   String? get errorMessage => _errorMessage;
   String? get actionErrorMessage => _actionErrorMessage;
+  String? get threadsErrorMessage => _threadsErrorMessage;
+  UnmodifiableListView<ChatThreadSummary> get threads =>
+      UnmodifiableListView(_threads);
+
+  String _threadKey(String productId, String counterpartId) {
+    final userId = _repository.currentUserId ?? '';
+    return '$userId::$productId::$counterpartId';
+  }
+
+  Future<void> _ensureReadStatesLoaded() async {
+    if (_hasLoadedReadStates || kIsWeb) return;
+    _hasLoadedReadStates = true;
+    try {
+      final db = await LocalDbHelper.instance.database;
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS chat_read_states (
+          thread_key TEXT PRIMARY KEY,
+          read_at TEXT NOT NULL
+        )
+      ''');
+      final rows = await db.query('chat_read_states');
+      for (final row in rows) {
+        final key = row['thread_key']?.toString();
+        final rawReadAt = row['read_at']?.toString();
+        if (key == null || rawReadAt == null) continue;
+        final parsed = DateTime.tryParse(rawReadAt);
+        if (parsed != null) {
+          _readThreadTimestamps[key] = parsed;
+        }
+      }
+    } catch (_) {
+      // Ignore in widget tests where sqflite platform channel is unavailable.
+    }
+  }
+
+  bool isThreadUnread(ChatThreadSummary thread) {
+    if (thread.isLastSenderMe) return false;
+    final readAt =
+        _readThreadTimestamps[_threadKey(thread.productId, thread.counterpartId)];
+    if (readAt == null) return true;
+    return thread.lastMessageAt.toUtc().isAfter(readAt.toUtc());
+  }
+
+  int get unreadChatCount => _threads.where(isThreadUnread).length;
+
+  void markThreadAsRead({
+    required String productId,
+    required String counterpartId,
+    DateTime? readAt,
+  }) {
+    final key = _threadKey(productId, counterpartId);
+    final nextTime = (readAt ?? DateTime.now()).toUtc();
+    final existing = _readThreadTimestamps[key]?.toUtc();
+    if (existing != null && !nextTime.isAfter(existing)) return;
+    _readThreadTimestamps[key] = nextTime;
+    _safeNotify();
+    _persistReadState(key, nextTime);
+  }
+
+  Future<void> _persistReadState(String key, DateTime readAt) async {
+    if (kIsWeb) return;
+    try {
+      final db = await LocalDbHelper.instance.database;
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS chat_read_states (
+          thread_key TEXT PRIMARY KEY,
+          read_at TEXT NOT NULL
+        )
+      ''');
+      await db.insert(
+        'chat_read_states',
+        {
+          'thread_key': key,
+          'read_at': readAt.toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {
+      // Ignore in widget tests where sqflite platform channel is unavailable.
+    }
+  }
+
+  /// Returns the latest accepted negotiated price for [productId] for the
+  /// current user only, or `null` if none exists.
+  Future<int?> fetchAcceptedOfferPriceForProduct(String productId) {
+    return _repository.fetchAcceptedOfferPriceForProduct(productId);
+  }
+
+  /// Loads active chat/negotiation threads for the current user (buyer or seller).
+  Future<void> loadChatThreads() async {
+    _isLoadingThreads = true;
+    _threadsErrorMessage = null;
+    _safeNotify();
+
+    try {
+      await _ensureReadStatesLoaded();
+      final fetched = await _repository.fetchChatThreads();
+      _threads
+        ..clear()
+        ..addAll(fetched);
+    } on ChatFailure catch (e) {
+      _threadsErrorMessage = e.message;
+    } catch (_) {
+      _threadsErrorMessage = 'Gagal memuat daftar percakapan.';
+    } finally {
+      _isLoadingThreads = false;
+      _safeNotify();
+    }
+  }
 
   bool get isEmpty => !_isLoading && _errorMessage == null && _messages.isEmpty;
   bool get hasFatalError =>

@@ -18,11 +18,20 @@ class AdminCatalogProvider extends ChangeNotifier {
   bool _isAdmin = false;
   String? _accessErrorMessage;
 
-  // State Tab 1: Dasbor Analitik.
+  // State Tab 1 & 5: Dasbor Analitik & Keuangan Platform.
   CatalogStatus _dashboardStatus = CatalogStatus.initial;
   AdminDashboardStats _stats = const AdminDashboardStats();
   List<AdminRecentOrder> _recentOrders = const <AdminRecentOrder>[];
+  List<AdminDailyTrend> _dailyTrends = const <AdminDailyTrend>[];
+  List<AdminPlatformFinanceEntry> _financeEntries =
+      const <AdminPlatformFinanceEntry>[];
   String? _dashboardErrorMessage;
+
+  // State Tab 3 & 4: Kelola User & Verifikasi Seller.
+  CatalogStatus _usersStatus = CatalogStatus.initial;
+  List<AdminUserRecord> _users = const <AdminUserRecord>[];
+  String? _usersErrorMessage;
+  final Set<String> _mutatingUserIds = <String>{};
 
   // State Tab 2: Kelola Produk Pasar.
   CatalogStatus _productsStatus = CatalogStatus.initial;
@@ -43,7 +52,20 @@ class AdminCatalogProvider extends ChangeNotifier {
   AdminDashboardStats get stats => _stats;
   List<AdminRecentOrder> get recentOrders =>
       List<AdminRecentOrder>.unmodifiable(_recentOrders);
+  List<AdminDailyTrend> get dailyTrends =>
+      List<AdminDailyTrend>.unmodifiable(_dailyTrends);
+  List<AdminPlatformFinanceEntry> get financeEntries =>
+      List<AdminPlatformFinanceEntry>.unmodifiable(_financeEntries);
   String? get dashboardErrorMessage => _dashboardErrorMessage;
+
+  CatalogStatus get usersStatus => _usersStatus;
+  List<AdminUserRecord> get users => List<AdminUserRecord>.unmodifiable(_users);
+  List<AdminUserRecord> get pendingVerificationUsers =>
+      _users.where((u) => u.isPendingVerification).toList();
+  String? get usersErrorMessage => _usersErrorMessage;
+  bool get isUsersLoading => _usersStatus == CatalogStatus.loading;
+  bool get hasUsersError => _usersStatus == CatalogStatus.error;
+  bool isUserMutating(String userId) => _mutatingUserIds.contains(userId);
   bool get isDashboardLoading => _dashboardStatus == CatalogStatus.loading;
   bool get hasDashboardError => _dashboardStatus == CatalogStatus.error;
 
@@ -97,6 +119,7 @@ class AdminCatalogProvider extends ChangeNotifier {
       await Future.wait<void>(<Future<void>>[
         loadDashboard(),
         loadProducts(),
+        loadUsers(),
       ]);
     }
   }
@@ -113,6 +136,8 @@ class AdminCatalogProvider extends ChangeNotifier {
       final data = await _repository.fetchAdminDashboardData();
       _stats = data.stats;
       _recentOrders = data.recentOrders;
+      _dailyTrends = data.dailyTrends;
+      _financeEntries = data.financeEntries;
       _dashboardStatus = CatalogStatus.loaded;
     } on CatalogRepositoryException catch (error) {
       _dashboardErrorMessage = error.message;
@@ -240,6 +265,71 @@ class AdminCatalogProvider extends ChangeNotifier {
       }
     } finally {
       _mutatingProductIds.remove(product.id);
+      notifyListeners();
+    }
+  }
+
+  /// Memuat semua user/seller untuk Tab Kelola User & Verifikasi Seller.
+  Future<void> loadUsers() async {
+    if (!_isAdmin) return;
+
+    _usersStatus = CatalogStatus.loading;
+    _usersErrorMessage = null;
+    notifyListeners();
+
+    try {
+      _users = await _repository.fetchAllUsersForAdmin();
+      _usersStatus = CatalogStatus.loaded;
+    } on CatalogRepositoryException catch (error) {
+      _usersErrorMessage = error.message;
+      _usersStatus = CatalogStatus.error;
+    } catch (_) {
+      _usersErrorMessage = 'Terjadi kesalahan saat memuat daftar user.';
+      _usersStatus = CatalogStatus.error;
+    }
+
+    notifyListeners();
+  }
+
+  /// Memblokir atau membuka blokir akun user/seller.
+  Future<AdminUserRecord> toggleUserBlocked(AdminUserRecord user) async {
+    _mutatingUserIds.add(user.id);
+    notifyListeners();
+
+    try {
+      final updated = await _repository.setUserBlocked(
+        userId: user.id,
+        isBlocked: !user.isBlocked,
+      );
+      _users = _users
+          .map((item) => item.id == updated.id ? updated : item)
+          .toList();
+      return updated;
+    } finally {
+      _mutatingUserIds.remove(user.id);
+      notifyListeners();
+    }
+  }
+
+  /// Menyetujui atau menolak pengajuan verifikasi user menjadi `seller`.
+  Future<AdminUserRecord> verifySeller({
+    required AdminUserRecord user,
+    required bool approve,
+  }) async {
+    _mutatingUserIds.add(user.id);
+    notifyListeners();
+
+    try {
+      final updated = await _repository.verifySellerRequest(
+        userId: user.id,
+        approve: approve,
+      );
+      _users = _users
+          .map((item) => item.id == updated.id ? updated : item)
+          .toList();
+      return updated;
+    } finally {
+      _mutatingUserIds.remove(user.id);
       notifyListeners();
     }
   }

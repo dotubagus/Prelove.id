@@ -46,7 +46,6 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
   String? _draftCondition;
   CatalogSortOption _draftSortBy = CatalogSortOption.newest;
   String? _priceRangeError;
-  bool _isFilterExpanded = true;
 
   @override
   void initState() {
@@ -181,10 +180,6 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
                         SliverToBoxAdapter(
                           child: _buildFilterToolbar(provider),
                         ),
-                        if (_isFilterExpanded)
-                          SliverToBoxAdapter(
-                            child: _buildFilterPanel(provider.isSearching),
-                          ),
                         const SliverToBoxAdapter(
                           child: Divider(color: PreloveColors.border, height: 1),
                         ),
@@ -308,11 +303,7 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
           ),
           const SizedBox(width: 8),
           TextButton.icon(
-            onPressed: () {
-              setState(() {
-                _isFilterExpanded = !_isFilterExpanded;
-              });
-            },
+            onPressed: () => _openFilterPopup(provider),
             style: TextButton.styleFrom(
               foregroundColor: PreloveColors.primary,
               backgroundColor: PreloveColors.primaryLight,
@@ -321,10 +312,7 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
                 borderRadius: BorderRadius.circular(10),
               ),
             ),
-            icon: Icon(
-              _isFilterExpanded ? Icons.expand_less_rounded : Icons.tune_rounded,
-              size: 18,
-            ),
+            icon: const Icon(Icons.tune_rounded, size: 18),
             label: Text(
               activeCount > 0 ? 'Filter ($activeCount)' : 'Filter',
               style: const TextStyle(
@@ -338,10 +326,97 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
     );
   }
 
-  Widget _buildFilterPanel(bool isBusy) {
+  Future<void> _openFilterPopup(CatalogProvider provider) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: PreloveColors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        final bottomInset = MediaQuery.of(sheetContext).viewInsets.bottom;
+        return StatefulBuilder(
+          builder: (modalContext, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              child: DraggableScrollableSheet(
+                initialChildSize: 0.78,
+                minChildSize: 0.5,
+                maxChildSize: 0.92,
+                expand: false,
+                builder: (_, scrollController) {
+                  return Column(
+                    children: [
+                      const SizedBox(height: 10),
+                      Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: PreloveColors.border,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 12, 10),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Filter Pencarian',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: PreloveColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () =>
+                                  Navigator.of(sheetContext).pop(),
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1, color: PreloveColors.border),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          controller: scrollController,
+                          child: _buildFilterPanel(
+                            provider.isSearching,
+                            onDraftChanged: () => setModalState(() {}),
+                            onApplyPressed: () {
+                              Navigator.of(sheetContext).pop();
+                              _applyFilters();
+                            },
+                            onResetPressed: () {
+                              Navigator.of(sheetContext).pop();
+                              _resetAllFilters();
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildFilterPanel(
+    bool isBusy, {
+    VoidCallback? onDraftChanged,
+    VoidCallback? onApplyPressed,
+    VoidCallback? onResetPressed,
+  }) {
     return Container(
-      color: PreloveColors.surfaceSubtle.withValues(alpha: 0.6),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      color: PreloveColors.background,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -354,14 +429,19 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
               _buildFilterChip(
                 label: 'Semua Kategori',
                 selected: _draftCategoryId == null,
-                onSelected: () => setState(() => _draftCategoryId = null),
+                onSelected: () {
+                  setState(() => _draftCategoryId = null);
+                  onDraftChanged?.call();
+                },
               ),
               ...catalogCategories.map(
                 (category) => _buildFilterChip(
                   label: category.label,
                   selected: _draftCategoryId == category.id,
-                  onSelected: () =>
-                      setState(() => _draftCategoryId = category.id),
+                  onSelected: () {
+                    setState(() => _draftCategoryId = category.id);
+                    onDraftChanged?.call();
+                  },
                 ),
               ),
             ],
@@ -376,13 +456,19 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
               _buildFilterChip(
                 label: 'Semua Kondisi',
                 selected: _draftCondition == null,
-                onSelected: () => setState(() => _draftCondition = null),
+                onSelected: () {
+                  setState(() => _draftCondition = null);
+                  onDraftChanged?.call();
+                },
               ),
               ...catalogConditions.map(
                 (condition) => _buildFilterChip(
                   label: condition,
                   selected: _draftCondition == condition,
-                  onSelected: () => setState(() => _draftCondition = condition),
+                  onSelected: () {
+                    setState(() => _draftCondition = condition);
+                    onDraftChanged?.call();
+                  },
                 ),
               ),
             ],
@@ -398,7 +484,10 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
                   (option) => _buildFilterChip(
                     label: option.label,
                     selected: _draftSortBy == option,
-                    onSelected: () => setState(() => _draftSortBy = option),
+                    onSelected: () {
+                      setState(() => _draftSortBy = option);
+                      onDraftChanged?.call();
+                    },
                   ),
                 )
                 .toList(),
@@ -477,7 +566,8 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: isBusy ? null : _resetAllFilters,
+                  onPressed:
+                      isBusy ? null : (onResetPressed ?? _resetAllFilters),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: PreloveColors.textPrimary,
                     side: const BorderSide(color: PreloveColors.border),
@@ -500,7 +590,7 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: isBusy ? null : _applyFilters,
+                  onPressed: isBusy ? null : (onApplyPressed ?? _applyFilters),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: PreloveColors.primary,
                     foregroundColor: Colors.white,
@@ -652,6 +742,7 @@ class _SearchFilterScreenState extends State<SearchFilterScreen> {
             final product = results[index];
             return CatalogProductCard(
               product: product,
+              negotiatedPrice: provider.acceptedOfferPriceFor(product.id),
               onTap: () {
                 if (widget.onProductTap != null) {
                   widget.onProductTap!(product);

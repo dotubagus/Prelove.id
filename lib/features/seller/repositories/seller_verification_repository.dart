@@ -82,12 +82,24 @@ class SupabaseSellerVerificationRepository
     final user = _requireCurrentUser(client);
 
     try {
-      final row = await client
-          .from('profiles')
-          .select('id, full_name, phone, city, address, role, is_verified')
-          .eq('id', user.id)
-          .maybeSingle()
-          .timeout(_requestTimeout);
+      Map<String, dynamic>? row;
+      try {
+        row = await client
+            .from('profiles')
+            .select(
+              'id, full_name, phone, city, address, role, is_verified, seller_verification_status',
+            )
+            .eq('id', user.id)
+            .maybeSingle()
+            .timeout(_requestTimeout);
+      } on PostgrestException {
+        row = await client
+            .from('profiles')
+            .select('id, full_name, phone, city, address, role, is_verified')
+            .eq('id', user.id)
+            .maybeSingle()
+            .timeout(_requestTimeout);
+      }
 
       if (row == null) {
         return SellerVerificationProfile(
@@ -167,6 +179,11 @@ class SupabaseSellerVerificationRepository
       if (webSelfieBytes != null) {
         _webSelfieBytes[request.userId] = webSelfieBytes;
       }
+      await _syncProfileVerificationSubmission(
+        request,
+        ktpBytes: webIdCardBytes,
+        selfieBytes: webSelfieBytes,
+      );
       return request;
     }
 
@@ -177,7 +194,22 @@ class SupabaseSellerVerificationRepository
         request.toMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      Uint8List? ktpBytes = webIdCardBytes;
+      if (ktpBytes == null && request.hasIdCardPath) {
+        ktpBytes = await XFile(request.idCardImagePath!).readAsBytes();
+      }
+      Uint8List? selfieBytes = webSelfieBytes;
+      if (selfieBytes == null && request.hasSelfiePath) {
+        selfieBytes = await XFile(request.selfieImagePath!).readAsBytes();
+      }
+      await _syncProfileVerificationSubmission(
+        request,
+        ktpBytes: ktpBytes,
+        selfieBytes: selfieBytes,
+      );
       return request;
+    } on SellerRepositoryException {
+      rethrow;
     } catch (_) {
       throw const SellerRepositoryException(
         'Gagal menyimpan pengajuan verifikasi ke penyimpanan lokal.',
@@ -191,6 +223,7 @@ class SupabaseSellerVerificationRepository
       _webRequests.remove(userId);
       _webIdCardBytes.remove(userId);
       _webSelfieBytes.remove(userId);
+      await _syncProfileVerificationStatus(userId, 'none');
       return;
     }
 
@@ -201,6 +234,7 @@ class SupabaseSellerVerificationRepository
         where: 'user_id = ?',
         whereArgs: <Object?>[userId],
       );
+      await _syncProfileVerificationStatus(userId, 'none');
     } catch (_) {
       throw const SellerRepositoryException(
         'Gagal membatalkan pengajuan verifikasi lokal.',
@@ -230,6 +264,82 @@ class SupabaseSellerVerificationRepository
       return bytes.isEmpty ? null : bytes;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> _syncProfileVerificationSubmission(
+    SellerVerificationRequest request, {
+    Uint8List? ktpBytes,
+    Uint8List? selfieBytes,
+  }) async {
+    try {
+      final client = _resolveClient();
+      String? ktpUrl;
+      final ts = DateTime.now().millisecondsSinceEpoch;
+
+      if (ktpBytes != null && ktpBytes.isNotEmpty) {
+        try {
+          final ktpPath = 'verifications/${request.userId}/ktp_$ts.jpg';
+          await client.storage.from('product-images').uploadBinary(
+                ktpPath,
+                ktpBytes,
+                fileOptions: const FileOptions(
+                  upsert: true,
+                  contentType: 'image/jpeg',
+                ),
+              );
+          ktpUrl = client.storage.from('product-images').getPublicUrl(ktpPath);
+        } catch (_) {
+          // Abaikan jika upload foto KTP gagal agar nama toko & NPWP tetap tersimpan.
+        }
+      }
+
+      if (selfieBytes != null && selfieBytes.isNotEmpty) {
+        try {
+          final selfiePath = 'verifications/${request.userId}/selfie_$ts.jpg';
+          await client.storage.from('product-images').uploadBinary(
+                selfiePath,
+                selfieBytes,
+                fileOptions: const FileOptions(
+                  upsert: true,
+                  contentType: 'image/jpeg',
+                ),
+              );
+        } catch (_) {
+          // Abaikan jika upload selfie gagal.
+        }
+      }
+
+      try {
+        await client.from('profiles').update({
+          'seller_verification_status': 'pending',
+          'seller_store_name': request.storeName,
+          'seller_npwp_nik': request.maskedNik,
+          'seller_ktp_url': ?ktpUrl,
+        }).eq('id', request.userId);
+      } on PostgrestException catch (error) {
+        throw SellerRepositoryException(
+          'Gagal sinkronisasi data verifikasi ke Supabase (${error.message}). Pastikan kolom seller_store_name, seller_npwp_nik, dan seller_ktp_url sudah ada di tabel profiles.',
+        );
+      }
+    } on SellerRepositoryException {
+      rethrow;
+    } catch (_) {
+      await _syncProfileVerificationStatus(request.userId, 'pending');
+    }
+  }
+
+  Future<void> _syncProfileVerificationStatus(
+    String userId,
+    String status,
+  ) async {
+    try {
+      final client = _resolveClient();
+      await client.from('profiles').update({
+        'seller_verification_status': status,
+      }).eq('id', userId);
+    } catch (_) {
+      // Abaikan jika kolom belum ada atau sedang offline.
     }
   }
 

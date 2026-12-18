@@ -27,6 +27,7 @@ class WalletRepository {
   WalletRepository({SupabaseClient? client}) : _injectedClient = client;
 
   static const int minTransactionAmount = 10000;
+  static const int bankWithdrawalFee = 2500;
   static const String _localDbName = 'prelove_wallet_local.db';
   static const String _localTable = 'wallet_local_mutations';
 
@@ -98,9 +99,11 @@ class WalletRepository {
         }
       }
 
+      final cloudMutations = await _fetchCloudMutations(client, userId);
       final localMutations = await _fetchLocalMutations(userId);
       return WalletSummary.fromMutations([
         ...orderMutations,
+        ...cloudMutations,
         ...localMutations,
       ]);
     } catch (e) {
@@ -108,6 +111,76 @@ class WalletRepository {
         e,
         fallback:
             'Gagal memuat saldo & mutasi dompet. Periksa koneksi Anda lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<List<WalletMutation>> _fetchCloudMutations(
+    SupabaseClient client,
+    String userId,
+  ) async {
+    try {
+      final rows = await client
+          .from('wallet_mutations')
+          .select()
+          .eq('user_id', userId)
+          .order('created_at', ascending: false);
+      return (rows as List<dynamic>)
+          .map((row) => WalletMutation.fromCloudMap(Map<String, dynamic>.from(row)))
+          .toList();
+    } catch (_) {
+      return const <WalletMutation>[];
+    }
+  }
+
+  /// Credits an automatic order cancellation refund to the buyer's `Dompet User`.
+  Future<void> recordOrderRefund({
+    required String buyerId,
+    required String invoiceCode,
+    required int amount,
+    required String productTitle,
+  }) async {
+    if (buyerId.isEmpty || amount <= 0) return;
+
+    final now = DateTime.now();
+    final title = 'Pengembalian Dana ($invoiceCode)';
+    final subtitle = 'Pesanan "$productTitle" dibatalkan';
+
+    final client = _client;
+    if (client != null) {
+      try {
+        await client.from('wallet_mutations').insert({
+          'user_id': buyerId,
+          'title': title,
+          'subtitle': subtitle,
+          'reference_code': invoiceCode,
+          'amount': amount,
+          'type': WalletMutationType.credit.value,
+          'category': WalletMutationCategory.refund.value,
+          'status_label': 'Dana Kembali',
+          'scope': WalletScope.user.value,
+        });
+        return;
+      } catch (_) {
+        // Fallback to local mutation when buyer cancels locally.
+      }
+    }
+
+    if (currentUserId == buyerId) {
+      await _saveLocalMutation(
+        userId: buyerId,
+        mutation: WalletMutation(
+          id: 'refund-${now.microsecondsSinceEpoch}',
+          title: title,
+          subtitle: subtitle,
+          referenceCode: invoiceCode,
+          amount: amount,
+          type: WalletMutationType.credit,
+          category: WalletMutationCategory.refund,
+          statusLabel: 'Dana Kembali',
+          createdAt: now,
+          scope: WalletScope.user,
+        ),
       );
     }
   }
@@ -133,7 +206,7 @@ class WalletRepository {
 
     final mutation = WalletMutation(
       id: 'topup-${now.microsecondsSinceEpoch}',
-      title: 'Top-Up Saldo',
+      title: 'Top-Up Saldo (Dompet User)',
       subtitle: subtitle,
       referenceCode: _generateRef('TOPUP', now),
       amount: amount,
@@ -141,28 +214,72 @@ class WalletRepository {
       category: WalletMutationCategory.topUp,
       statusLabel: 'Berhasil',
       createdAt: now,
+      scope: WalletScope.user,
     );
 
     await _saveLocalMutation(userId: userId, mutation: mutation);
     return mutation;
   }
 
-  /// Records a new Tarik Saldo debit mutation after validating balance & fields.
+  /// Records a checkout payment funded by Dompet User (PrelovePay).
+  Future<WalletMutation> recordWalletPurchase({
+    required int amount,
+    required int currentUserBalance,
+    required String referenceCode,
+    required String productSummary,
+  }) async {
+    if (amount <= 0) {
+      throw const WalletFailure('Nominal pembayaran tidak valid.');
+    }
+    if (amount > currentUserBalance) {
+      throw const WalletFailure(
+        'Saldo Dompet User tidak mencukupi. Silakan Top-Up via Midtrans terlebih dahulu.',
+      );
+    }
+
+    final userId = _resolveActionUserId();
+    final now = DateTime.now();
+
+    final mutation = WalletMutation(
+      id: 'pay-${now.microsecondsSinceEpoch}',
+      title: 'Bayar Checkout (Dompet User)',
+      subtitle: productSummary,
+      referenceCode: referenceCode,
+      amount: amount,
+      type: WalletMutationType.debit,
+      category: WalletMutationCategory.purchasePayment,
+      statusLabel: 'Dibayar Dompet',
+      createdAt: now,
+      scope: WalletScope.user,
+      paidWithWallet: true,
+    );
+
+    await _saveLocalMutation(userId: userId, mutation: mutation);
+    return mutation;
+  }
+
+  /// Records a Tarik Saldo debit mutation with bank transfer fee deduction.
   Future<WalletMutation> recordWithdrawal({
     required int amount,
     required int currentActiveBalance,
     required String bankName,
     required String accountNumber,
     required String accountHolder,
+    WalletScope scope = WalletScope.seller,
   }) async {
     if (amount < minTransactionAmount) {
       throw WalletFailure(
         'Nominal penarikan minimal ${formatRupiah(minTransactionAmount)}.',
       );
     }
+    if (amount <= bankWithdrawalFee) {
+      throw WalletFailure(
+        'Nominal penarikan harus lebih besar dari biaya admin bank (${formatRupiah(bankWithdrawalFee)}).',
+      );
+    }
     if (amount > currentActiveBalance) {
-      throw const WalletFailure(
-        'Saldo aktif tidak mencukupi untuk penarikan ini.',
+      throw WalletFailure(
+        'Saldo ${scope.label} tidak mencukupi untuk penarikan ini.',
       );
     }
     if (accountNumber.trim().length < 5) {
@@ -175,17 +292,20 @@ class WalletRepository {
     final userId = _resolveActionUserId();
     final now = DateTime.now();
     final maskedAccount = _maskAccountNumber(accountNumber.trim());
+    final netReceived = amount - bankWithdrawalFee;
 
     final mutation = WalletMutation(
       id: 'wd-${now.microsecondsSinceEpoch}',
-      title: 'Tarik Saldo ke $bankName',
-      subtitle: '${accountHolder.trim()} ($maskedAccount)',
+      title: 'Tarik ${scope.label} ke $bankName',
+      subtitle:
+          '${accountHolder.trim()} ($maskedAccount) • Potongan bank ${formatRupiah(bankWithdrawalFee)} • Diterima ${formatRupiah(netReceived)}',
       referenceCode: _generateRef('WD', now),
       amount: amount,
       type: WalletMutationType.debit,
       category: WalletMutationCategory.withdrawal,
       statusLabel: 'Diproses',
       createdAt: now,
+      scope: scope,
     );
 
     await _saveLocalMutation(userId: userId, mutation: mutation);
@@ -206,7 +326,7 @@ class WalletRepository {
       final fullPath = p.join(dbPath, _localDbName);
       _localDb = await openDatabase(
         fullPath,
-        version: 1,
+        version: 2,
         onCreate: (db, version) async {
           await db.execute('''
             CREATE TABLE $_localTable (
@@ -218,11 +338,19 @@ class WalletRepository {
               amount INTEGER NOT NULL,
               type TEXT NOT NULL,
               category TEXT NOT NULL,
+              wallet_scope TEXT NOT NULL DEFAULT 'user',
               status_label TEXT NOT NULL,
               is_pending INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL
             )
           ''');
+        },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            await db.execute(
+              "ALTER TABLE $_localTable ADD COLUMN wallet_scope TEXT NOT NULL DEFAULT 'user'",
+            );
+          }
         },
       );
       return _localDb;

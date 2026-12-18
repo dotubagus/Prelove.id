@@ -63,7 +63,7 @@ class ChatRepository {
           .from('products')
           .select(
             'id, seller_id, title, price, condition, city, '
-            'is_negotiable, image_url, status, profiles(full_name)',
+            'is_negotiable, image_url, stock, status, profiles(full_name)',
           )
           .eq('id', productId)
           .maybeSingle();
@@ -88,6 +88,172 @@ class ChatRepository {
       return data?['full_name'] as String?;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Returns the latest accepted negotiation `offer_price` for [productId]
+  /// specifically for the currently logged-in user, or `null` if none.
+  Future<int?> fetchAcceptedOfferPriceForProduct(String productId) async {
+    final client = _client;
+    final userId = client?.auth.currentUser?.id;
+    if (client == null || userId == null || userId.isEmpty) return null;
+
+    try {
+      final row = await client
+          .from('chats')
+          .select('offer_price, created_at')
+          .eq('product_id', productId)
+          .eq('offer_status', 'accepted')
+          .or('sender_id.eq.$userId,receiver_id.eq.$userId')
+          .not('offer_price', 'is', null)
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+
+      if (row == null) return null;
+
+      final offerDt = DateTime.tryParse(row['created_at']?.toString() ?? '');
+      if (offerDt != null) {
+        try {
+          final cancelledOrder = await client
+              .from('orders')
+              .select('created_at')
+              .eq('buyer_id', userId)
+              .eq('product_id', productId)
+              .eq('status', 'cancelled')
+              .order('created_at', ascending: false)
+              .limit(1)
+              .maybeSingle();
+          final cancelledDt = DateTime.tryParse(
+            cancelledOrder?['created_at']?.toString() ?? '',
+          );
+          if (cancelledDt != null && !offerDt.isAfter(cancelledDt)) {
+            return null;
+          }
+        } catch (_) {}
+      }
+
+      final raw = row['offer_price'];
+      if (raw is num && raw > 0) return raw.toInt();
+      if (raw is String) {
+        final parsed = int.tryParse(raw);
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  /// Fetches all chat threads involving the current user (as buyer or seller),
+  /// grouped by `(product_id, counterpart_id)` ordered by latest message.
+  Future<List<ChatThreadSummary>> fetchChatThreads() async {
+    final client = _requireClient();
+    final userId = _requireCurrentUserId(client);
+
+    try {
+      final rawRows = await client
+          .from('chats')
+          .select()
+          .or('sender_id.eq.$userId,receiver_id.eq.$userId')
+          .order('created_at', ascending: false);
+
+      final rows = (rawRows as List<dynamic>)
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (rows.isEmpty) return const [];
+
+      final latestByKey = <String, Map<String, dynamic>>{};
+      final productIds = <String>{};
+      final counterpartIds = <String>{};
+
+      for (final row in rows) {
+        final productId = row['product_id'] as String? ?? '';
+        final senderId = row['sender_id'] as String? ?? '';
+        final receiverId = row['receiver_id'] as String? ?? '';
+        if (productId.isEmpty || senderId.isEmpty || receiverId.isEmpty) {
+          continue;
+        }
+        final counterpartId = senderId == userId ? receiverId : senderId;
+        final key = '$productId::$counterpartId';
+        if (!latestByKey.containsKey(key)) {
+          latestByKey[key] = row;
+          productIds.add(productId);
+          counterpartIds.add(counterpartId);
+        }
+      }
+
+      if (latestByKey.isEmpty) return const [];
+
+      final productMap = <String, Map<String, dynamic>>{};
+      if (productIds.isNotEmpty) {
+        final prodRows = await client
+            .from('products')
+            .select('id, seller_id, title, price, image_url')
+            .inFilter('id', productIds.toList());
+        for (final row in prodRows as List<dynamic>) {
+          final map = Map<String, dynamic>.from(row);
+          final id = map['id'] as String? ?? '';
+          if (id.isNotEmpty) productMap[id] = map;
+        }
+      }
+
+      final profileMap = <String, String>{};
+      if (counterpartIds.isNotEmpty) {
+        final profRows = await client
+            .from('profiles')
+            .select('id, full_name')
+            .inFilter('id', counterpartIds.toList());
+        for (final row in profRows as List<dynamic>) {
+          final map = Map<String, dynamic>.from(row);
+          final id = map['id'] as String? ?? '';
+          final name = map['full_name'] as String? ?? '';
+          if (id.isNotEmpty && name.isNotEmpty) {
+            profileMap[id] = name;
+          }
+        }
+      }
+
+      final threads = <ChatThreadSummary>[];
+      for (final entry in latestByKey.entries) {
+        final row = entry.value;
+        final productId = row['product_id'] as String? ?? '';
+        final senderId = row['sender_id'] as String? ?? '';
+        final receiverId = row['receiver_id'] as String? ?? '';
+        final counterpartId = senderId == userId ? receiverId : senderId;
+        final product = productMap[productId];
+        final createdAt =
+            DateTime.tryParse(row['created_at']?.toString() ?? '')?.toLocal() ??
+                DateTime.now();
+        final offerRaw = row['offer_price'];
+        final offerPrice =
+            offerRaw is num ? offerRaw.toInt() : int.tryParse('$offerRaw');
+
+        threads.add(
+          ChatThreadSummary(
+            productId: productId,
+            counterpartId: counterpartId,
+            counterpartName: profileMap[counterpartId] ?? 'Pengguna Prelove',
+            productTitle: (product?['title'] as String?) ?? 'Produk Preloved',
+            productPrice: (product?['price'] as num?)?.toInt() ?? 0,
+            sellerId: (product?['seller_id'] as String?) ?? '',
+            productImageUrl: product?['image_url'] as String?,
+            lastMessage: (row['message'] as String?) ?? '',
+            lastOfferPrice: offerPrice,
+            lastOfferStatus:
+                OfferStatus.fromString(row['offer_status'] as String?),
+            lastMessageAt: createdAt,
+            isLastSenderMe: senderId == userId,
+          ),
+        );
+      }
+
+      return threads;
+    } catch (e) {
+      throw _mapError(
+        e,
+        fallback: 'Gagal memuat daftar chat. Periksa koneksi Anda lalu coba lagi.',
+      );
     }
   }
 

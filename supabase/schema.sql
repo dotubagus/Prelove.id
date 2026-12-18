@@ -13,8 +13,21 @@ create table if not exists public.profiles (
   avatar_url text,
   role text default 'user' check (role in ('user', 'seller', 'admin')),
   is_verified boolean default false,
+  is_blocked boolean default false,
+  seller_verification_status text default 'none' check (seller_verification_status in ('none', 'pending', 'approved', 'rejected')),
+  seller_store_name text,
+  seller_npwp_nik text,
+  seller_ktp_url text,
+  seller_selfie_url text,
   created_at timestamptz default now()
 );
+
+alter table public.profiles add column if not exists is_blocked boolean default false;
+alter table public.profiles add column if not exists seller_verification_status text default 'none';
+alter table public.profiles add column if not exists seller_store_name text;
+alter table public.profiles add column if not exists seller_npwp_nik text;
+alter table public.profiles add column if not exists seller_ktp_url text;
+alter table public.profiles add column if not exists seller_selfie_url text;
 
 -- 2. Tabel Produk Preloved
 create table if not exists public.products (
@@ -173,3 +186,185 @@ drop policy if exists "Foto produk bisa dilihat publik" on storage.objects;
 create policy "Foto produk bisa dilihat publik"
 on storage.objects for select to public
 using (bucket_id = 'product-images');
+
+-- ==========================================
+-- FUNGSI & POLICY KHUSUS ADMIN
+-- ==========================================
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+drop policy if exists "Admin ubah semua profil" on public.profiles;
+create policy "Admin ubah semua profil" on public.profiles
+  for update using (public.is_admin());
+
+drop policy if exists "Admin ubah semua produk" on public.products;
+create policy "Admin ubah semua produk" on public.products
+  for update using (public.is_admin());
+
+drop policy if exists "Admin hapus semua produk" on public.products;
+create policy "Admin hapus semua produk" on public.products
+  for delete using (public.is_admin());
+
+drop policy if exists "Admin lihat semua pesanan" on public.orders;
+create policy "Admin lihat semua pesanan" on public.orders
+  for select using (public.is_admin());
+
+-- ==========================================
+-- OTOMATISASI STOK & STATUS PRODUK SAAT CHECKOUT
+-- ==========================================
+create or replace function public.handle_order_product_stock()
+returns trigger
+language plpgsql
+security definer
+as $$
+begin
+  if (tg_op = 'INSERT' and coalesce(new.status, 'pending') <> 'cancelled') then
+    update public.products
+    set
+      stock = greatest(stock - 1, 0),
+      status = case when stock - 1 <= 0 then 'sold' else status end
+    where id = new.product_id;
+  elsif (
+    tg_op = 'UPDATE'
+    and coalesce(old.status, 'pending') <> 'cancelled'
+    and new.status = 'cancelled'
+  ) then
+    update public.products
+    set
+      stock = stock + 1,
+      status = case when status = 'sold' then 'active' else status end
+    where id = new.product_id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_orders_sync_product_stock on public.orders;
+create trigger trg_orders_sync_product_stock
+  after insert or update of status on public.orders
+  for each row execute function public.handle_order_product_stock();
+
+-- Sinkronisasi satu kali untuk produk yang stoknya sudah 0 atau sudah terjual
+update public.products p
+set
+  stock = 0,
+  status = 'sold'
+where p.stock <= 0
+   or exists (
+     select 1 from public.orders o
+     where o.product_id = p.id and coalesce(o.status, 'pending') <> 'cancelled'
+   );
+
+-- ==========================================
+-- TABEL ULASAN & RATING (REVIEWS)
+-- ==========================================
+create table if not exists public.reviews (
+  id uuid default gen_random_uuid() primary key,
+  order_id uuid references public.orders(id) on delete cascade unique not null,
+  product_id uuid references public.products(id) on delete cascade not null,
+  buyer_id uuid references public.profiles(id) on delete cascade not null,
+  seller_id uuid references public.profiles(id) on delete cascade not null,
+  rating integer not null check (rating >= 1 and rating <= 5),
+  comment text,
+  created_at timestamptz default now()
+);
+
+alter table public.reviews enable row level security;
+
+drop policy if exists "Ulasan bisa dilihat publik" on public.reviews;
+create policy "Ulasan bisa dilihat publik" on public.reviews
+  for select using (true);
+
+drop policy if exists "Pembeli buat ulasan sendiri" on public.reviews;
+create policy "Pembeli buat ulasan sendiri" on public.reviews
+  for insert with check (auth.uid() = buyer_id);
+
+drop policy if exists "Pembeli ubah ulasan sendiri" on public.reviews;
+create policy "Pembeli ubah ulasan sendiri" on public.reviews
+  for update using (auth.uid() = buyer_id);
+
+-- ==========================================
+-- TABEL NOTIFIKASI IN-APP
+-- ==========================================
+create table if not exists public.notifications (
+  id uuid default gen_random_uuid() primary key,
+  user_id uuid references public.profiles(id) on delete cascade not null,
+  title text not null,
+  body text not null,
+  type text default 'info', -- 'order', 'nego', 'verification', 'wallet', 'info'
+  reference_id text,
+  is_read boolean default false,
+  created_at timestamptz default now()
+);
+
+alter table public.notifications enable row level security;
+
+drop policy if exists "Lihat notifikasi sendiri" on public.notifications;
+create policy "Lihat notifikasi sendiri" on public.notifications
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "Kirim notifikasi oleh user login" on public.notifications;
+create policy "Kirim notifikasi oleh user login" on public.notifications
+  for insert to authenticated with check (true);
+
+drop policy if exists "Update notifikasi sendiri" on public.notifications;
+create policy "Update notifikasi sendiri" on public.notifications
+  for update using (auth.uid() = user_id);
+
+drop policy if exists "Hapus notifikasi sendiri" on public.notifications;
+create policy "Hapus notifikasi sendiri" on public.notifications
+  for delete using (auth.uid() = user_id);
+
+-- ==========================================
+-- TABEL REFUND / MUTASI DOMPET CLOUD
+-- ==========================================
+create table if not exists public.wallet_mutations (
+  id uuid default gen_random_uuid() primary key,
+  user_id uuid references public.profiles(id) on delete cascade not null,
+  title text not null,
+  subtitle text not null,
+  reference_code text not null,
+  amount integer not null check (amount > 0),
+  type text not null check (type in ('credit', 'debit')),
+  category text not null,
+  status_label text not null default 'Berhasil',
+  scope text not null default 'user' check (scope in ('user', 'seller')),
+  created_at timestamptz default now()
+);
+
+alter table public.wallet_mutations enable row level security;
+
+drop policy if exists "Lihat mutasi dompet sendiri" on public.wallet_mutations;
+create policy "Lihat mutasi dompet sendiri" on public.wallet_mutations
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "Catat mutasi atau refund dompet" on public.wallet_mutations;
+create policy "Catat mutasi atau refund dompet" on public.wallet_mutations
+  for insert to authenticated with check (true);
+
+-- ==========================================
+-- HAPUS AKUN PERMANEN (SELF-SERVICE)
+-- ==========================================
+create or replace function public.delete_own_account()
+returns void
+language plpgsql
+security definer
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Sesi pengguna tidak ditemukan.';
+  end if;
+  delete from auth.users where id = v_uid;
+end;
+$$;

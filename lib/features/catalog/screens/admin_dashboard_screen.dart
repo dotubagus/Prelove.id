@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/env_config.dart';
 import '../../../models/product.dart';
+import '../../../screens/main_navigation_shell.dart';
+import '../../auth_profile/providers/auth_provider.dart';
+import '../../auth_profile/providers/profile_provider.dart';
+import '../../auth_profile/screens/login_screen.dart';
 import '../models/admin_dashboard_models.dart';
 import '../models/product_model.dart';
 import '../providers/admin_catalog_provider.dart';
@@ -20,6 +26,7 @@ class AdminDashboardScreen extends StatefulWidget {
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   final TextEditingController _searchController = TextEditingController();
+  RealtimeChannel? _realtimeChannel;
 
   @override
   void initState() {
@@ -27,11 +34,62 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<AdminCatalogProvider>().initialize();
+      _startRealtimeSync();
     });
+  }
+
+  void _startRealtimeSync() {
+    if (!EnvConfig.isConfigured) return;
+    try {
+      final client = Supabase.instance.client;
+      _realtimeChannel = client
+          .channel('prelove-realtime-admin')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'products',
+            callback: (_) {
+              if (!mounted) return;
+              final admin = context.read<AdminCatalogProvider>();
+              admin.loadDashboard();
+              admin.loadProducts();
+              context.read<CatalogProvider?>()?.refreshProducts();
+            },
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'orders',
+            callback: (_) {
+              if (!mounted) return;
+              context.read<AdminCatalogProvider>().loadDashboard();
+            },
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'profiles',
+            callback: (_) {
+              if (!mounted) return;
+              final admin = context.read<AdminCatalogProvider>();
+              admin.loadDashboard();
+              admin.loadUsers();
+            },
+          )
+          .subscribe();
+    } catch (_) {
+      // Ignore in widget tests where Supabase is not initialized.
+    }
   }
 
   @override
   void dispose() {
+    final channel = _realtimeChannel;
+    if (channel != null) {
+      try {
+        Supabase.instance.client.removeChannel(channel);
+      } catch (_) {}
+    }
     _searchController.dispose();
     super.dispose();
   }
@@ -116,6 +174,42 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
+  Future<void> _handleToggleUserBlocked(AdminUserRecord user) async {
+    try {
+      final updated =
+          await context.read<AdminCatalogProvider>().toggleUserBlocked(user);
+      _showSnackBar(
+        updated.isBlocked
+            ? 'Akun "${updated.fullName}" berhasil diblokir.'
+            : 'Blokir akun "${updated.fullName}" dibuka.',
+      );
+    } on CatalogRepositoryException catch (error) {
+      _showSnackBar(error.message, isError: true);
+    } catch (_) {
+      _showSnackBar('Gagal memperbarui status blokir user.', isError: true);
+    }
+  }
+
+  Future<void> _handleVerifySeller(
+    AdminUserRecord user, {
+    required bool approve,
+  }) async {
+    try {
+      final updated = await context
+          .read<AdminCatalogProvider>()
+          .verifySeller(user: user, approve: approve);
+      _showSnackBar(
+        approve
+            ? '"${updated.fullName}" disetujui menjadi Seller.'
+            : 'Pengajuan seller "${updated.fullName}" ditolak.',
+      );
+    } on CatalogRepositoryException catch (error) {
+      _showSnackBar(error.message, isError: true);
+    } catch (_) {
+      _showSnackBar('Gagal memproses verifikasi seller.', isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<AdminCatalogProvider>(
@@ -159,7 +253,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         }
 
         return DefaultTabController(
-          length: 2,
+          length: 5,
           child: Scaffold(
             backgroundColor: PreloveColors.background,
             appBar: AppBar(
@@ -168,14 +262,66 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               elevation: 0,
               foregroundColor: PreloveColors.textPrimary,
               title: const Text(
-                'Dasbor Admin',
+                'Dasbor Admin • prelove.id',
                 style: TextStyle(
-                  fontSize: 18,
+                  fontSize: 17,
                   fontWeight: FontWeight.w800,
                   color: PreloveColors.textPrimary,
                 ),
               ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    } else {
+                      Navigator.of(context).pushReplacement(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const MainNavigationShell(),
+                        ),
+                      );
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: PreloveColors.textPrimary,
+                  ),
+                  child: const Text(
+                    'Lihat Toko',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      context.read<ProfileProvider?>()?.reset();
+                    } on ProviderNotFoundException {
+                      // Abaikan jika ProfileProvider tidak tersedia di test terisolasi.
+                    }
+                    try {
+                      await context.read<AuthProvider?>()?.logout();
+                    } on ProviderNotFoundException {
+                      // Abaikan jika AuthProvider tidak tersedia di test terisolasi.
+                    }
+                    if (!context.mounted) return;
+                    Navigator.of(context).pushAndRemoveUntil(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const LoginScreen(),
+                      ),
+                      (_) => false,
+                    );
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFDC2626),
+                  ),
+                  child: const Text(
+                    'Logout',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
               bottom: const TabBar(
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
                 labelColor: PreloveColors.primary,
                 unselectedLabelColor: PreloveColors.textSecondary,
                 indicatorColor: PreloveColors.primary,
@@ -189,8 +335,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   fontWeight: FontWeight.w500,
                 ),
                 tabs: [
-                  Tab(text: 'Dasbor Analitik'),
-                  Tab(text: 'Kelola Produk Pasar'),
+                  Tab(text: 'Dasbor Utama'),
+                  Tab(text: 'Kelola Produk'),
+                  Tab(text: 'Kelola User'),
+                  Tab(text: 'Verifikasi Seller'),
+                  Tab(text: 'Keuangan Platform'),
                 ],
               ),
             ),
@@ -203,6 +352,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   onToggleStatus: _handleToggleStatus,
                   onDeleteProduct: _confirmAndDeleteProduct,
                 ),
+                _ManageUsersTab(
+                  provider: provider,
+                  onToggleBlocked: _handleToggleUserBlocked,
+                ),
+                _VerifySellersTab(
+                  provider: provider,
+                  onVerify: _handleVerifySeller,
+                ),
+                _PlatformFinanceTab(provider: provider),
               ],
             ),
           ),
@@ -275,7 +433,7 @@ class _AnalyticsTab extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         children: [
           const Text(
-            'Ringkasan Platform',
+            'Dasbor Analitik Sistem',
             style: TextStyle(
               fontSize: 15.5,
               fontWeight: FontWeight.w700,
@@ -306,8 +464,8 @@ class _AnalyticsTab extends StatelessWidget {
                 backgroundColor: PreloveColors.primaryLight,
               ),
               _StatCard(
-                label: 'Total Transaksi',
-                value: '${stats.totalTransactions}',
+                label: 'Transaksi Hari Ini',
+                value: '${stats.todayTransactions}',
                 icon: Icons.receipt_long_outlined,
                 accentColor: const Color(0xFF7C3AED),
                 backgroundColor: const Color(0xFFF5F3FF),
@@ -321,16 +479,20 @@ class _AnalyticsTab extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 20),
+          _TransactionTrendCard(trends: provider.dailyTrends),
           const SizedBox(height: 24),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                '10 Transaksi Terbaru',
-                style: TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w700,
-                  color: PreloveColors.textPrimary,
+              const Expanded(
+                child: Text(
+                  '10 Transaksi Terbaru',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: PreloveColors.textPrimary,
+                  ),
                 ),
               ),
               Text(
@@ -1178,6 +1340,666 @@ _BadgeStyle _productBadgeStyle(String status) {
         background: PreloveColors.conditionBg,
         foreground: PreloveColors.textSecondary,
       );
+  }
+}
+
+class _TransactionTrendCard extends StatelessWidget {
+  const _TransactionTrendCard({required this.trends});
+
+  final List<AdminDailyTrend> trends;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxRevenue = trends.fold<int>(
+      1,
+      (max, item) => item.platformRevenue > max ? item.platformRevenue : max,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: PreloveColors.surfaceCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: PreloveColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'TREN TRANSAKSI & PENDAPATAN HARIAN (30 HARI TERAKHIR)',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: PreloveColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (trends.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: Text(
+                  'Belum ada transaksi dalam 30 hari terakhir.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: PreloveColors.textSecondary,
+                  ),
+                ),
+              ),
+            )
+          else
+            Column(
+              children: trends.reversed.take(7).toList().reversed.map((item) {
+                final ratio = (item.platformRevenue / maxRevenue).clamp(0.08, 1.0);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 78,
+                        child: Text(
+                          item.dateKey,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: PreloveColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: ratio,
+                            minHeight: 10,
+                            backgroundColor: PreloveColors.surfaceSubtle,
+                            color: PreloveColors.negoText,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${item.transactionCount}x • ${formatRupiah(item.platformRevenue)}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: PreloveColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ManageUsersTab extends StatelessWidget {
+  const _ManageUsersTab({
+    required this.provider,
+    required this.onToggleBlocked,
+  });
+
+  final AdminCatalogProvider provider;
+  final ValueChanged<AdminUserRecord> onToggleBlocked;
+
+  @override
+  Widget build(BuildContext context) {
+    if (provider.isUsersLoading) {
+      return const Center(
+        child: _LoadingView(message: 'Memuat daftar pengguna...'),
+      );
+    }
+
+    if (provider.hasUsersError) {
+      return Center(
+        child: _AdminStateMessage(
+          icon: Icons.cloud_off_rounded,
+          title: 'Gagal memuat daftar user',
+          description: provider.usersErrorMessage ??
+              'Terjadi kendala saat mengambil data pengguna.',
+          actionLabel: 'Coba Lagi',
+          onAction: provider.loadUsers,
+        ),
+      );
+    }
+
+    final users = provider.users;
+    if (users.isEmpty) {
+      return const Center(
+        child: Text(
+          'Belum ada pengguna terdaftar.',
+          style: TextStyle(color: PreloveColors.textSecondary),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      color: PreloveColors.primary,
+      onRefresh: provider.loadUsers,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: users.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (context, index) {
+          final user = users[index];
+          final isMutating = provider.isUserMutating(user.id);
+          final isAdminUser = user.role == 'admin';
+
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: PreloveColors.surfaceCard,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: user.isBlocked
+                    ? const Color(0xFFFECACA)
+                    : PreloveColors.border,
+              ),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: user.isBlocked
+                      ? const Color(0xFFFEE2E2)
+                      : PreloveColors.primaryLight,
+                  child: Text(
+                    user.fullName.isNotEmpty
+                        ? user.fullName[0].toUpperCase()
+                        : 'U',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: user.isBlocked
+                          ? const Color(0xFFDC2626)
+                          : PreloveColors.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.fullName,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: PreloveColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Role: ${user.role.toUpperCase()}'
+                        '${user.city != null && user.city!.isNotEmpty ? ' • ${user.city}' : ''}'
+                        '${user.isBlocked ? ' • DIBLOKIR' : ''}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: user.isBlocked
+                              ? const Color(0xFFDC2626)
+                              : PreloveColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!isAdminUser)
+                  OutlinedButton(
+                    onPressed:
+                        isMutating ? null : () => onToggleBlocked(user),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: user.isBlocked
+                          ? PreloveColors.negoText
+                          : const Color(0xFFDC2626),
+                      side: BorderSide(
+                        color: user.isBlocked
+                            ? PreloveColors.negoText
+                            : const Color(0xFFFECACA),
+                      ),
+                    ),
+                    child: Text(
+                      isMutating
+                          ? '...'
+                          : (user.isBlocked ? 'Buka Blokir' : 'Blokir'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _VerifySellersTab extends StatelessWidget {
+  const _VerifySellersTab({
+    required this.provider,
+    required this.onVerify,
+  });
+
+  final AdminCatalogProvider provider;
+  final void Function(AdminUserRecord user, {required bool approve}) onVerify;
+
+  @override
+  Widget build(BuildContext context) {
+    if (provider.isUsersLoading) {
+      return const Center(
+        child: _LoadingView(message: 'Memuat pengajuan seller...'),
+      );
+    }
+
+    final pendingUsers = provider.pendingVerificationUsers;
+    final historyUsers = provider.users.where((u) {
+      final st = u.sellerVerificationStatus.toLowerCase();
+      return !u.isPendingVerification &&
+          (st == 'approved' || st == 'rejected' || u.role == 'seller');
+    }).toList();
+
+    if (pendingUsers.isEmpty && historyUsers.isEmpty) {
+      return RefreshIndicator(
+        color: PreloveColors.primary,
+        onRefresh: provider.loadUsers,
+        child: ListView(
+          children: const [
+            SizedBox(height: 120),
+            Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 48,
+                      color: PreloveColors.textMuted,
+                    ),
+                    SizedBox(height: 12),
+                    Text(
+                      'Belum Ada Pengajuan Verifikasi Seller',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: PreloveColors.textPrimary,
+                      ),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      'User yang mengajukan verifikasi seller (NPWP/NIK & Foto KTP) dari halaman Profil akan muncul di sini.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: PreloveColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      color: PreloveColors.primary,
+      onRefresh: provider.loadUsers,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (pendingUsers.isNotEmpty) ...[
+            Text(
+              'Menunggu Persetujuan (${pendingUsers.length})',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: PreloveColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final user in pendingUsers) ...[
+              _buildVerificationCard(user),
+              const SizedBox(height: 10),
+            ],
+            const SizedBox(height: 12),
+          ],
+          if (historyUsers.isNotEmpty) ...[
+            Text(
+              'Riwayat Verifikasi (${historyUsers.length})',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: PreloveColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final user in historyUsers) ...[
+              _buildVerificationCard(user),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVerificationCard(AdminUserRecord user) {
+    final isMutating = provider.isUserMutating(user.id);
+    final isPending = user.isPendingVerification;
+    final st = user.sellerVerificationStatus.toLowerCase();
+    final isApproved = st == 'approved' || user.role == 'seller';
+    final isRejected = st == 'rejected';
+
+    final badgeBg = isPending
+        ? const Color(0xFFFEF3C7)
+        : (isApproved ? PreloveColors.negoBg : const Color(0xFFFEE2E2));
+    final badgeFg = isPending
+        ? const Color(0xFFB45309)
+        : (isApproved ? PreloveColors.negoText : const Color(0xFFB91C1C));
+    final badgeLabel = isPending
+        ? 'Menunggu Verifikasi'
+        : (isApproved ? 'Disetujui (Seller)' : 'Ditolak');
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: PreloveColors.surfaceCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isPending ? PreloveColors.primary : PreloveColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  user.fullName,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: PreloveColors.textPrimary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  badgeLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: badgeFg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${user.city ?? 'Kota belum diisi'}'
+            '${user.phone != null && user.phone!.isNotEmpty ? ' • ${user.phone}' : ''}',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: PreloveColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: PreloveColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: PreloveColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Nama Toko: ${user.sellerStoreName?.isNotEmpty == true ? user.sellerStoreName : '-'}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: PreloveColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'NPWP / NIK: ${user.sellerNpwpNik?.isNotEmpty == true ? user.sellerNpwpNik : '-'}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: PreloveColors.textSecondary,
+                  ),
+                ),
+                if (user.sellerKtpUrl != null &&
+                    user.sellerKtpUrl!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Foto KTP:',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: PreloveColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      user.sellerKtpUrl!,
+                      height: 120,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const Text(
+                        'Gagal memuat pratinjau foto KTP.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFFDC2626),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (isPending || isRejected) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: isMutating
+                        ? null
+                        : () => onVerify(user, approve: true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: PreloveColors.negoText,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                    ),
+                    child: const Text(
+                      'Setujui Jadi Seller',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                if (isPending) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: isMutating
+                        ? null
+                        : () => onVerify(user, approve: false),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFDC2626),
+                      side: const BorderSide(color: Color(0xFFFECACA)),
+                    ),
+                    child: const Text(
+                      'Tolak',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PlatformFinanceTab extends StatelessWidget {
+  const _PlatformFinanceTab({required this.provider});
+
+  final AdminCatalogProvider provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final stats = provider.stats;
+    final entries = provider.financeEntries;
+
+    return RefreshIndicator(
+      color: PreloveColors.primary,
+      onRefresh: provider.loadDashboard,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: PreloveColors.negoBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: PreloveColors.negoText.withValues(alpha: 0.25),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Total Pendapatan Platform (Biaya Layanan + PPN 11%)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: PreloveColors.negoText,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  stats.formattedRevenue,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: PreloveColors.negoText,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Biaya Layanan: ${stats.formattedServiceFee} • '
+                  'PPN 11%: ${stats.formattedTaxAmount}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: PreloveColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            'Rincian Pemasukan per Transaksi',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: PreloveColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (entries.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Text(
+                  'Belum ada pemasukan platform dari transaksi.',
+                  style: TextStyle(color: PreloveColors.textSecondary),
+                ),
+              ),
+            )
+          else
+            for (final entry in entries)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: PreloveColors.surfaceCard,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: PreloveColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.invoiceCode,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: PreloveColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${entry.buyerName} -> ${entry.sellerName}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: PreloveColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Layanan: ${formatRupiah(entry.serviceFee)} • PPN: ${formatRupiah(entry.taxAmount)}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: PreloveColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      '+${formatRupiah(entry.platformEarning)}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: PreloveColors.negoText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
   }
 }
 

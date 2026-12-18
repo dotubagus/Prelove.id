@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
+import '../../auth_profile/providers/profile_provider.dart';
+import '../../auth_profile/screens/profile_screen.dart';
 import '../models/product_draft.dart';
 import '../models/seller_product.dart';
 import '../providers/seller_product_form_provider.dart';
@@ -84,9 +86,10 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _priceController;
-  late final TextEditingController _cityController;
   late final TextEditingController _stockController;
   late final ImagePicker _picker;
+
+  String _fallbackCity = '';
 
   late String _selectedCategory;
   late String _selectedCondition;
@@ -112,7 +115,7 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
     _priceController = TextEditingController(
       text: product != null ? product.price.toString() : '',
     );
-    _cityController = TextEditingController(text: product?.city ?? '');
+    _fallbackCity = product?.city ?? '';
     _stockController = TextEditingController(
       text: product != null ? product.stock.toString() : '1',
     );
@@ -120,6 +123,31 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
     _selectedCategory = normalizeSellerCategory(product?.category);
     _selectedCondition = normalizeSellerCondition(product?.condition);
     _isNegotiable = product?.isNegotiable ?? false;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final profileProvider = _maybeProfileProvider(listen: false);
+      if (profileProvider != null &&
+          profileProvider.profile == null &&
+          !profileProvider.isLoading) {
+        profileProvider.loadProfile();
+      }
+    });
+  }
+
+  ProfileProvider? _maybeProfileProvider({required bool listen}) {
+    try {
+      return Provider.of<ProfileProvider>(context, listen: listen);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  String _resolveSellerCity({required bool listen}) {
+    final profileCity =
+        _maybeProfileProvider(listen: listen)?.profile?.city?.trim() ?? '';
+    if (profileCity.isNotEmpty) return profileCity;
+    return _fallbackCity.trim();
   }
 
   @override
@@ -127,7 +155,6 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
     _titleController.dispose();
     _descriptionController.dispose();
     _priceController.dispose();
-    _cityController.dispose();
     _stockController.dispose();
     super.dispose();
   }
@@ -274,6 +301,14 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+    final sellerCity = _resolveSellerCity(listen: false);
+    if (sellerCity.isEmpty) {
+      _showSnackBar(
+        'Kota penjual di Profil belum diatur. Silakan lengkapi lokasi di Profil terlebih dahulu.',
+        isError: true,
+      );
+      return;
+    }
     FocusScope.of(context).unfocus();
 
     final price = int.parse(_priceController.text.trim());
@@ -288,7 +323,7 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
       condition: _selectedCondition,
       price: price,
       isNegotiable: _isNegotiable,
-      city: _cityController.text,
+      city: sellerCity,
       stock: stock,
       imageBytes: _selectedImageBytes,
       imageFileName: _selectedImageName,
@@ -323,6 +358,14 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+    final sellerCity = _resolveSellerCity(listen: false);
+    if (sellerCity.isEmpty) {
+      _showSnackBar(
+        'Kota penjual di Profil belum diatur. Silakan lengkapi lokasi di Profil terlebih dahulu.',
+        isError: true,
+      );
+      return;
+    }
     FocusScope.of(context).unfocus();
 
     final price = int.parse(_priceController.text.trim());
@@ -334,7 +377,7 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
       condition: _selectedCondition,
       price: price,
       isNegotiable: _isNegotiable,
-      city: _cityController.text,
+      city: sellerCity,
       localImagePath: _selectedLocalImagePath,
       imageBytes: _selectedImageBytes,
       imageFileName: _selectedImageName,
@@ -435,7 +478,7 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
       _titleController.text = draft.title;
       _descriptionController.text = draft.description ?? '';
       _priceController.text = draft.price.toString();
-      _cityController.text = draft.city;
+      _fallbackCity = draft.city;
       _stockController.text = '1';
       _selectedCategory = normalizeSellerCategory(draft.category);
       _selectedCondition = normalizeSellerCondition(draft.condition);
@@ -689,28 +732,100 @@ class _SellerProductFormViewState extends State<_SellerProductFormView> {
                             ],
                           ),
                           const SizedBox(height: 14),
-                          _buildLabel('Kota / Lokasi *'),
+                          _buildLabel('Lokasi Penjual'),
                           const SizedBox(height: 6),
-                          TextFormField(
-                            controller: _cityController,
-                            enabled: !isSubmitting,
-                            textInputAction: TextInputAction.done,
-                            decoration: _inputDecoration(
-                              hintText: 'Contoh: Denpasar / Buleleng',
-                            ),
-                            validator: (value) {
-                              if ((value?.trim() ?? '').isEmpty) {
-                                return 'Kota wajib diisi.';
-                              }
-                              return null;
+                          Builder(
+                            builder: (context) {
+                              final sellerCity =
+                                  _resolveSellerCity(listen: true);
+                              final hasCity = sellerCity.isNotEmpty;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: hasCity
+                                      ? PreloveColors.surfaceSubtle
+                                      : const Color(0xFFFFFBEB),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: hasCity
+                                        ? PreloveColors.border
+                                        : const Color(0xFFFDE68A),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.location_on_outlined,
+                                      size: 20,
+                                      color: hasCity
+                                          ? PreloveColors.primary
+                                          : const Color(0xFFD97706),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            hasCity
+                                                ? sellerCity
+                                                : 'Lokasi belum diatur di Profil',
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: PreloveColors.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            hasCity
+                                                ? 'Otomatis mengikuti lokasi akun penjual di Profil'
+                                                : 'Atur kota di Profil agar otomatis terpasang',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color:
+                                                  PreloveColors.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: isSubmitting
+                                          ? null
+                                          : () {
+                                              Navigator.of(context).push(
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      const ProfileScreen(),
+                                                ),
+                                              );
+                                            },
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: PreloveColors.primary,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: Text(hasCity ? 'Ubah' : 'Atur'),
+                                    ),
+                                  ],
+                                ),
+                              );
                             },
                           ),
                           const SizedBox(height: 10),
-                          Container(
-                            decoration: BoxDecoration(
-                              color: PreloveColors.surfaceSubtle,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                          Material(
+                            color: PreloveColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(10),
+                            clipBehavior: Clip.antiAlias,
                             child: SwitchListTile.adaptive(
                               value: _isNegotiable,
                               activeTrackColor: PreloveColors.primary,

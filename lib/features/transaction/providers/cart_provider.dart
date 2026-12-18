@@ -122,6 +122,42 @@ class CartProvider extends ChangeNotifier {
     }
   }
 
+  /// Adds or increments a product in `public.cart_items` and refreshes state.
+  Future<bool> addProductToCart({
+    required String productId,
+    int quantity = 1,
+    int? agreedPrice,
+  }) async {
+    _actionErrorMessage = null;
+    try {
+      final item = await _repository.upsertCartItem(
+        productId: productId,
+        quantity: quantity,
+        agreedPrice: agreedPrice,
+      );
+      final idx = _items.indexWhere((existing) => existing.id == item.id);
+      if (idx >= 0) {
+        _items[idx] = item;
+      } else {
+        _items.insert(0, item);
+      }
+      if (item.isAvailable) {
+        _selectedIds.add(item.id);
+      }
+      _safeNotify();
+      return true;
+    } on CartFailure catch (e) {
+      _actionErrorMessage = e.message;
+      _safeNotify();
+      return false;
+    } catch (_) {
+      _actionErrorMessage =
+          'Gagal menambahkan barang ke keranjang. Silakan coba lagi.';
+      _safeNotify();
+      return false;
+    }
+  }
+
   /// Toggles the checkbox state of a single cart item.
   void toggleItemSelection(String cartItemId) {
     final index = _items.indexWhere((item) => item.id == cartItemId);

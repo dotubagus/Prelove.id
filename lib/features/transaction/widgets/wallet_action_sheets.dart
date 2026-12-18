@@ -55,18 +55,10 @@ class TopUpBottomSheet extends StatefulWidget {
 
 class _TopUpBottomSheetState extends State<TopUpBottomSheet> {
   static const List<int> _presets = [50000, 100000, 250000, 500000];
-  static const List<String> _methods = [
-    'Transfer BCA',
-    'Transfer BRI',
-    'Transfer Mandiri',
-    'QRIS / E-Wallet',
-  ];
 
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final TextEditingController _amountController = TextEditingController();
   final TextEditingController _noteController = TextEditingController();
-
-  String _selectedMethod = _methods.first;
 
   @override
   void dispose() {
@@ -96,7 +88,7 @@ class _TopUpBottomSheetState extends State<TopUpBottomSheet> {
     Navigator.of(context).pop(
       TopUpSubmission(
         amount: amount,
-        paymentMethod: _selectedMethod,
+        paymentMethod: 'Midtrans',
         note: note.isEmpty ? null : note,
       ),
     );
@@ -177,45 +169,6 @@ class _TopUpBottomSheetState extends State<TopUpBottomSheet> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
-                'Metode Pembayaran',
-                style: TextStyle(
-                  color: PreloveColors.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _methods.map((method) {
-                  final selected = _selectedMethod == method;
-                  return ChoiceChip(
-                    label: Text(
-                      method,
-                      style: TextStyle(
-                        color: selected
-                            ? Colors.white
-                            : PreloveColors.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    selected: selected,
-                    showCheckmark: false,
-                    selectedColor: PreloveColors.primary,
-                    backgroundColor: PreloveColors.surfaceSubtle,
-                    side: BorderSide(
-                      color: selected
-                          ? PreloveColors.primary
-                          : PreloveColors.border,
-                    ),
-                    onSelected: (_) => setState(() => _selectedMethod = method),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
               TextFormField(
                 controller: _noteController,
                 decoration: _sheetInputDecoration(
@@ -237,7 +190,7 @@ class _TopUpBottomSheetState extends State<TopUpBottomSheet> {
                     ),
                   ),
                   child: const Text(
-                    'Konfirmasi Top-Up',
+                    'Lanjut ke Pembayaran Midtrans',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
@@ -344,6 +297,13 @@ class _WithdrawBottomSheetState extends State<WithdrawBottomSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final canWithdraw =
         widget.activeBalance >= WalletRepository.minTransactionAmount;
+    final parsedAmount = int.tryParse(
+          _amountController.text.replaceAll(RegExp(r'[^0-9]'), ''),
+        ) ??
+        0;
+    final netReceived = parsedAmount > WalletRepository.bankWithdrawalFee
+        ? parsedAmount - WalletRepository.bankWithdrawalFee
+        : 0;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 20),
@@ -469,6 +429,7 @@ class _WithdrawBottomSheetState extends State<WithdrawBottomSheet> {
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 validator: _validateAmount,
+                onChanged: (_) => setState(() {}),
                 decoration: _sheetInputDecoration(
                   label: 'Nominal Penarikan (Rp)',
                   hint: 'Minimal 10000',
@@ -476,8 +437,10 @@ class _WithdrawBottomSheetState extends State<WithdrawBottomSheet> {
                   suffixIcon: canWithdraw
                       ? TextButton(
                           onPressed: () {
-                            _amountController.text =
-                                widget.activeBalance.toString();
+                            setState(() {
+                              _amountController.text =
+                                  widget.activeBalance.toString();
+                            });
                           },
                           child: const Text(
                             'Semua',
@@ -488,6 +451,61 @@ class _WithdrawBottomSheetState extends State<WithdrawBottomSheet> {
                           ),
                         )
                       : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: PreloveColors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: PreloveColors.border),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Potongan Admin Bank',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: PreloveColors.textSecondary,
+                          ),
+                        ),
+                        Text(
+                          '-${formatRupiah(WalletRepository.bankWithdrawalFee)}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFDC2626),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Dana Diterima Bersih',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: PreloveColors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          formatRupiah(netReceived),
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: PreloveColors.negoText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),

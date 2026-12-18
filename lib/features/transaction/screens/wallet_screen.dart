@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../auth_profile/providers/profile_provider.dart';
 import '../../../models/product.dart';
+import '../data/midtrans_payment_service.dart';
 import '../models/chat_models.dart';
 import '../models/wallet_models.dart';
 import '../providers/wallet_provider.dart';
+import '../widgets/midtrans_payment_sheet.dart';
 import '../widgets/wallet_action_sheets.dart';
 import '../widgets/wallet_balance_card.dart';
 import '../widgets/wallet_mutation_tile.dart';
@@ -17,29 +20,44 @@ class WalletScreen extends StatelessWidget {
   const WalletScreen({
     super.key,
     this.provider,
+    this.isSeller,
   });
 
   final WalletProvider? provider;
+  final bool? isSeller;
 
   @override
   Widget build(BuildContext context) {
-    final existingProvider = provider;
-    if (existingProvider != null) {
+    final injectedProvider = provider;
+    if (injectedProvider != null) {
       return ChangeNotifierProvider<WalletProvider>.value(
-        value: existingProvider,
-        child: const _WalletScreenView(),
+        value: injectedProvider,
+        child: _WalletScreenView(isSeller: isSeller),
       );
+    }
+
+    WalletProvider? existingProvider;
+    try {
+      existingProvider = Provider.of<WalletProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      existingProvider = null;
+    }
+
+    if (existingProvider != null) {
+      return _WalletScreenView(isSeller: isSeller);
     }
 
     return ChangeNotifierProvider<WalletProvider>(
       create: (_) => WalletProvider(),
-      child: const _WalletScreenView(),
+      child: _WalletScreenView(isSeller: isSeller),
     );
   }
 }
 
 class _WalletScreenView extends StatefulWidget {
-  const _WalletScreenView();
+  const _WalletScreenView({this.isSeller});
+
+  final bool? isSeller;
 
   @override
   State<_WalletScreenView> createState() => _WalletScreenViewState();
@@ -59,28 +77,59 @@ class _WalletScreenViewState extends State<_WalletScreenView> {
     final submission = await TopUpBottomSheet.show(context);
     if (!mounted || submission == null) return;
 
+    final midtransService = MidtransPaymentService();
+    final paymentResult = await MidtransPaymentSheet.show(
+      context,
+      title: 'Isi Saldo Dompet',
+      orderId: midtransService.generateOrderId('TOPUP'),
+      amount: submission.amount,
+      service: midtransService,
+    );
+    if (!mounted || paymentResult == null) return;
+
     final created = await context.read<WalletProvider>().submitTopUp(
           amount: submission.amount,
-          paymentMethod: submission.paymentMethod,
-          note: submission.note,
+          paymentMethod: paymentResult.displayMethod,
+          note: submission.note ?? 'Midtrans Ref: ${paymentResult.orderId}',
         );
     if (!mounted || created == null) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Top-up ${formatRupiah(created.amount)} berhasil ditambahkan ke saldo aktif.',
+          'Top-up ${formatRupiah(created.amount)} via ${paymentResult.displayMethod} berhasil ditambahkan!',
         ),
         backgroundColor: PreloveColors.negoText,
       ),
     );
   }
 
+  bool _canAccessSellerWallet(BuildContext context, {bool listen = false}) {
+    if (widget.isSeller != null) {
+      return widget.isSeller!;
+    }
+    try {
+      return Provider.of<ProfileProvider>(context, listen: listen)
+              .profile
+              ?.isSellerOrAdmin ??
+          false;
+    } on ProviderNotFoundException {
+      return false;
+    }
+  }
+
   Future<void> _handleWithdraw() async {
     final provider = context.read<WalletProvider>();
+    final canAccessSeller = _canAccessSellerWallet(context);
+    final effectiveScope =
+        canAccessSeller ? provider.selectedScope : WalletScope.user;
+    final activeBalance = effectiveScope == WalletScope.user
+        ? provider.userBalance
+        : provider.sellerBalance;
+
     final submission = await WithdrawBottomSheet.show(
       context,
-      activeBalance: provider.activeBalance,
+      activeBalance: activeBalance,
     );
     if (!mounted || submission == null) return;
 
@@ -89,13 +138,15 @@ class _WalletScreenViewState extends State<_WalletScreenView> {
       bankName: submission.bankName,
       accountNumber: submission.accountNumber,
       accountHolder: submission.accountHolder,
+      scope: effectiveScope,
     );
     if (!mounted || created == null) return;
 
+    final netReceived = submission.amount - 2500;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Penarikan ${formatRupiah(created.amount)} ke ${submission.bankName} sedang diproses.',
+          'Penarikan ${formatRupiah(submission.amount)} (diterima ${formatRupiah(netReceived)} setelah potongan bank) ke ${submission.bankName} diproses.',
         ),
         backgroundColor: PreloveColors.textPrimary,
       ),
@@ -105,6 +156,14 @@ class _WalletScreenViewState extends State<_WalletScreenView> {
   @override
   Widget build(BuildContext context) {
     final walletProvider = context.watch<WalletProvider>();
+    final canAccessSellerWallet = _canAccessSellerWallet(context, listen: true);
+    if (!canAccessSellerWallet &&
+        walletProvider.selectedScope != WalletScope.user) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.read<WalletProvider>().setScope(WalletScope.user);
+      });
+    }
 
     return Scaffold(
       backgroundColor: PreloveColors.surfaceSubtle,
@@ -143,13 +202,21 @@ class _WalletScreenViewState extends State<_WalletScreenView> {
               message: walletProvider.actionErrorMessage!,
               onDismiss: walletProvider.clearActionError,
             ),
-          Expanded(child: _buildBody(walletProvider)),
+          Expanded(
+            child: _buildBody(
+              walletProvider,
+              canAccessSellerWallet: canAccessSellerWallet,
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildBody(WalletProvider provider) {
+  Widget _buildBody(
+    WalletProvider provider, {
+    required bool canAccessSellerWallet,
+  }) {
     // 1. Loading State
     if (provider.isLoading) {
       return const Center(
@@ -237,6 +304,13 @@ class _WalletScreenViewState extends State<_WalletScreenView> {
 
     // 3. Loaded View (with Empty State inside mutation list when empty)
     final filtered = provider.filteredMutations;
+    final effectiveScope =
+        canAccessSellerWallet ? provider.selectedScope : WalletScope.user;
+    final activeBalance = effectiveScope == WalletScope.user
+        ? provider.userBalance
+        : provider.sellerBalance;
+    final pendingBalance =
+        effectiveScope == WalletScope.user ? 0 : provider.pendingBalance;
 
     return RefreshIndicator(
       color: PreloveColors.primary,
@@ -245,15 +319,65 @@ class _WalletScreenViewState extends State<_WalletScreenView> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
         children: [
+          if (canAccessSellerWallet) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    label: Text(
+                      'Dompet User (${formatRupiah(provider.userBalance)})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    selected: effectiveScope == WalletScope.user,
+                    showCheckmark: false,
+                    selectedColor: PreloveColors.primary,
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: effectiveScope == WalletScope.user
+                          ? Colors.white
+                          : PreloveColors.textPrimary,
+                    ),
+                    onSelected: (_) => provider.setScope(WalletScope.user),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: Text(
+                      'Dompet Seller (${formatRupiah(provider.sellerBalance)})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    selected: effectiveScope == WalletScope.seller,
+                    showCheckmark: false,
+                    selectedColor: PreloveColors.primary,
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: effectiveScope == WalletScope.seller
+                          ? Colors.white
+                          : PreloveColors.textPrimary,
+                    ),
+                    onSelected: (_) => provider.setScope(WalletScope.seller),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           WalletBalanceCard(
-            activeBalance: provider.activeBalance,
-            pendingBalance: provider.pendingBalance,
+            scopeLabel: effectiveScope == WalletScope.user
+                ? 'Dompet User (PrelovePay)'
+                : 'Dompet Seller (Hasil Penjualan)',
+            activeBalance: activeBalance,
+            pendingBalance: pendingBalance,
             totalCredit: provider.totalCredit,
             totalDebit: provider.totalDebit,
             hideBalance: provider.hideBalance,
             isBusy: provider.isSubmitting,
             onToggleHideBalance: provider.toggleHideBalance,
-            onTapTopUp: _handleTopUp,
+            onTapTopUp:
+                effectiveScope == WalletScope.user ? _handleTopUp : null,
             onTapWithdraw: _handleWithdraw,
           ),
           const SizedBox(height: 18),

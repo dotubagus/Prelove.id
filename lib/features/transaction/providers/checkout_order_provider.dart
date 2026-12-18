@@ -3,29 +3,45 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 import '../data/order_repository.dart';
+import '../data/rajaongkir_shipping_service.dart';
 import '../models/cart_models.dart';
 import '../models/order_models.dart';
+
+/// Payment method available at checkout.
+enum CheckoutPaymentMethod {
+  midtrans('Midtrans (QRIS / Virtual Account)', 'Bayar instan via Midtrans'),
+  userWallet('Saldo Dompet User', 'Potong langsung saldo PrelovePay Anda');
+
+  const CheckoutPaymentMethod(this.label, this.subtitle);
+
+  final String label;
+  final String subtitle;
+}
 
 /// State management for Screen 9 (Checkout & Riwayat Pesanan).
 ///
 /// Follows unidirectional architecture:
-/// `CheckoutOrderScreen -> CheckoutOrderProvider -> OrderRepository`.
+/// `CheckoutOrderScreen -> CheckoutOrderProvider -> OrderRepository + RajaOngkirShippingService`.
 class CheckoutOrderProvider extends ChangeNotifier {
   CheckoutOrderProvider({
     OrderRepository? repository,
+    RajaOngkirShippingService? shippingService,
     List<CourierOption>? availableCouriers,
     this.serviceFeeRate = CartPriceSummary.defaultServiceFeeRate,
     this.taxRate = CartPriceSummary.defaultTaxRate,
   })  : _repository = repository ?? OrderRepository(),
-        _availableCouriers =
-            List<CourierOption>.unmodifiable(availableCouriers ?? CourierOption.defaults) {
+        _shippingService = shippingService ?? RajaOngkirShippingService(),
+        _availableCouriers = List<CourierOption>.from(
+          availableCouriers ?? CourierOption.defaults,
+        ) {
     if (_availableCouriers.isNotEmpty) {
       _selectedCourier = _availableCouriers.first;
     }
   }
 
   final OrderRepository _repository;
-  final List<CourierOption> _availableCouriers;
+  final RajaOngkirShippingService _shippingService;
+  List<CourierOption> _availableCouriers;
   final double serviceFeeRate;
   final double taxRate;
 
@@ -35,10 +51,13 @@ class CheckoutOrderProvider extends ChangeNotifier {
 
   ShippingAddressOption? _selectedAddress;
   CourierOption? _selectedCourier;
+  CheckoutPaymentMethod _paymentMethod = CheckoutPaymentMethod.midtrans;
   OrderStatusFilter _selectedFilter = OrderStatusFilter.all;
 
   bool _hasPreloadedCheckoutItems = false;
   bool _isLoadingCheckout = false;
+  bool _isCalculatingShipping = false;
+  bool _isLiveShippingRate = false;
   bool _isSubmittingOrder = false;
   bool _isLoadingOrders = false;
   String? _updatingOrderId;
@@ -46,6 +65,7 @@ class CheckoutOrderProvider extends ChangeNotifier {
   String? _checkoutErrorMessage;
   String? _ordersErrorMessage;
   String? _actionErrorMessage;
+  String? _shippingStatusMessage;
   bool _disposed = false;
 
   UnmodifiableListView<CartItem> get checkoutItems =>
@@ -57,9 +77,12 @@ class CheckoutOrderProvider extends ChangeNotifier {
 
   ShippingAddressOption? get selectedAddress => _selectedAddress;
   CourierOption? get selectedCourier => _selectedCourier;
+  CheckoutPaymentMethod get paymentMethod => _paymentMethod;
   OrderStatusFilter get selectedFilter => _selectedFilter;
 
   bool get isLoadingCheckout => _isLoadingCheckout;
+  bool get isCalculatingShipping => _isCalculatingShipping;
+  bool get isLiveShippingRate => _isLiveShippingRate;
   bool get isSubmittingOrder => _isSubmittingOrder;
   bool get isLoadingOrders => _isLoadingOrders;
   String? get updatingOrderId => _updatingOrderId;
@@ -67,6 +90,7 @@ class CheckoutOrderProvider extends ChangeNotifier {
   String? get checkoutErrorMessage => _checkoutErrorMessage;
   String? get ordersErrorMessage => _ordersErrorMessage;
   String? get actionErrorMessage => _actionErrorMessage;
+  String? get shippingStatusMessage => _shippingStatusMessage;
 
   bool get isCheckoutEmpty =>
       !_isLoadingCheckout &&
@@ -171,6 +195,44 @@ class CheckoutOrderProvider extends ChangeNotifier {
       _isLoadingCheckout = false;
       _safeNotify();
     }
+
+    await refreshShippingRates();
+  }
+
+  /// Calculates shipping rates via RajaOngkir (Komerce) based on seller origin
+  /// city and selected buyer destination city.
+  Future<void> refreshShippingRates() async {
+    if (_checkoutItems.isEmpty || _selectedAddress == null) return;
+
+    final originCity = _checkoutItems
+        .map((item) => item.product.city.trim())
+        .firstWhere((c) => c.isNotEmpty, orElse: () => '');
+    final destinationCity = _selectedAddress!.city.trim();
+
+    if (originCity.isEmpty || destinationCity.isEmpty) return;
+
+    _isCalculatingShipping = true;
+    _safeNotify();
+
+    final result = await _shippingService.calculateShippingRates(
+      originCity: originCity,
+      destinationCity: destinationCity,
+    );
+
+    _availableCouriers = result.couriers;
+    _isLiveShippingRate = result.isLiveRate;
+    _shippingStatusMessage = result.statusMessage;
+
+    if (_availableCouriers.isNotEmpty) {
+      final prevCode = _selectedCourier?.code;
+      _selectedCourier = _availableCouriers.firstWhere(
+        (c) => c.code == prevCode,
+        orElse: () => _availableCouriers.first,
+      );
+    }
+
+    _isCalculatingShipping = false;
+    _safeNotify();
   }
 
   /// Loads order history from Supabase `public.orders`.
@@ -212,6 +274,7 @@ class CheckoutOrderProvider extends ChangeNotifier {
     _selectedAddress = address;
     _actionErrorMessage = null;
     _safeNotify();
+    refreshShippingRates();
   }
 
   /// Adds (and selects) a new manual shipping address.
@@ -233,11 +296,20 @@ class CheckoutOrderProvider extends ChangeNotifier {
     _upsertAddress(option, select: true);
     _actionErrorMessage = null;
     _safeNotify();
+    refreshShippingRates();
   }
 
   /// Selects a shipping courier (`JNE`, `J&T`, `SiCepat`).
   void selectCourier(CourierOption courier) {
     _selectedCourier = courier;
+    _actionErrorMessage = null;
+    _safeNotify();
+  }
+
+  /// Selects checkout payment method (`Midtrans` or `Dompet User`).
+  void selectPaymentMethod(CheckoutPaymentMethod method) {
+    if (_paymentMethod == method) return;
+    _paymentMethod = method;
     _actionErrorMessage = null;
     _safeNotify();
   }
@@ -252,7 +324,9 @@ class CheckoutOrderProvider extends ChangeNotifier {
   /// Persists checkout orders to Supabase `public.orders`.
   ///
   /// Returns the created [OrderRecord] list on success, or `null` on failure.
-  Future<List<OrderRecord>?> submitOrder() async {
+  Future<List<OrderRecord>?> submitOrder({
+    OrderStatus initialStatus = OrderStatus.packed,
+  }) async {
     if (_isSubmittingOrder) return null;
 
     if (_checkoutItems.isEmpty) {
@@ -285,6 +359,7 @@ class CheckoutOrderProvider extends ChangeNotifier {
         items: List<CartItem>.from(_checkoutItems),
         courier: courier,
         shippingAddress: address.formattedFullAddress,
+        initialStatus: initialStatus,
         serviceFeeRate: serviceFeeRate,
         taxRate: taxRate,
       );

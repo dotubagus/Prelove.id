@@ -6,7 +6,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/env_config.dart';
 import '../models/cart_models.dart';
+import '../models/chat_models.dart';
 import '../models/order_models.dart';
+import 'wallet_repository.dart';
 
 /// User-friendly failure for checkout and order history operations.
 class OrderFailure implements Exception {
@@ -155,6 +157,7 @@ class OrderRepository {
     required List<CartItem> items,
     required CourierOption courier,
     required String shippingAddress,
+    OrderStatus initialStatus = OrderStatus.pending,
     double serviceFeeRate = CartPriceSummary.defaultServiceFeeRate,
     double taxRate = CartPriceSummary.defaultTaxRate,
   }) async {
@@ -193,7 +196,7 @@ class OrderRepository {
         'total_amount': totalAmount,
         'courier': courier.code,
         'shipping_address': trimmedAddress,
-        'status': OrderStatus.pending.value,
+        'status': initialStatus.value,
       });
     }
 
@@ -249,12 +252,78 @@ class OrderRepository {
           .select(_orderSelectColumns)
           .single();
 
-      return OrderRecord.fromMap(Map<String, dynamic>.from(updated));
+      final record = OrderRecord.fromMap(Map<String, dynamic>.from(updated));
+      if (status == OrderStatus.cancelled) {
+        try {
+          await client
+              .from('chats')
+              .update({'offer_status': 'rejected'})
+              .eq('product_id', record.productId)
+              .eq('sender_id', record.buyerId)
+              .eq('offer_status', 'accepted');
+        } catch (_) {}
+        await WalletRepository(client: client).recordOrderRefund(
+          buyerId: record.buyerId,
+          invoiceCode: record.invoiceCode,
+          amount: record.totalAmount,
+          productTitle: record.productTitle,
+        );
+        await _insertNotification(
+          client: client,
+          userId: record.sellerId,
+          title: 'Pesanan ${record.invoiceCode} Dibatalkan Pembeli',
+          body: 'Pesanan "${record.productTitle}" telah dibatalkan oleh pembeli.',
+          type: 'order',
+          referenceId: record.id,
+        );
+        await _insertNotification(
+          client: client,
+          userId: record.buyerId,
+          title: 'Pengembalian Dana ${record.invoiceCode}',
+          body:
+              'Dana sebesar ${formatRupiah(record.totalAmount)} telah dikembalikan ke Dompet User Anda.',
+          type: 'wallet',
+          referenceId: record.id,
+        );
+      } else if (status == OrderStatus.completed) {
+        await _insertNotification(
+          client: client,
+          userId: record.sellerId,
+          title: 'Pesanan ${record.invoiceCode} Selesai',
+          body:
+              'Pembeli telah menerima "${record.productTitle}". Dana penjualan masuk ke Dompet Seller.',
+          type: 'wallet',
+          referenceId: record.id,
+        );
+      }
+      return record;
     } catch (e) {
       throw _mapError(
         e,
         fallback: 'Gagal memperbarui status pesanan. Silakan coba lagi.',
       );
+    }
+  }
+
+  Future<void> _insertNotification({
+    required SupabaseClient client,
+    required String userId,
+    required String title,
+    required String body,
+    required String type,
+    String? referenceId,
+  }) async {
+    if (userId.isEmpty) return;
+    try {
+      await client.from('notifications').insert({
+        'user_id': userId,
+        'title': title,
+        'body': body,
+        'type': type,
+        'reference_id': ?referenceId,
+      });
+    } catch (_) {
+      // Non-fatal if notifications table isn't created yet.
     }
   }
 

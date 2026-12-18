@@ -2,8 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
+import '../../auth_profile/providers/auth_provider.dart';
+import '../../transaction/models/chat_models.dart' hide formatRupiah;
+import '../../transaction/providers/cart_provider.dart';
+import '../../transaction/providers/chat_provider.dart';
+import '../../transaction/screens/chat_nego_screen.dart';
 import '../models/product_model.dart';
 import '../providers/catalog_provider.dart';
+import '../repositories/review_repository.dart';
+import 'seller_public_profile_screen.dart';
 import '../repositories/catalog_repository.dart';
 
 /// Screen 6 (T06): Detail Produk & Wishlist Offline SQLite.
@@ -41,6 +48,9 @@ class ProductDetailScreen extends StatefulWidget {
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   bool _isTogglingWishlist = false;
+  int? _acceptedOfferPrice;
+  double _sellerRating = 0;
+  int _sellerReviewCount = 0;
 
   @override
   void initState() {
@@ -51,7 +61,35 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             productId: widget.resolvedProductId,
             initialProduct: widget.product,
           );
+      _loadAcceptedOfferPrice();
+      _loadSellerRating();
     });
+  }
+
+  Future<void> _loadSellerRating() async {
+    final sellerId = widget.product?.sellerId ?? '';
+    if (sellerId.isEmpty) return;
+    final summary = await ReviewRepository().fetchSellerRatingSummary(sellerId);
+    if (!mounted) return;
+    setState(() {
+      _sellerRating = summary.average;
+      _sellerReviewCount = summary.count;
+    });
+  }
+
+  Future<void> _loadAcceptedOfferPrice() async {
+    ChatProvider? chatProvider;
+    try {
+      chatProvider = Provider.of<ChatProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      chatProvider = null;
+    }
+    if (chatProvider == null) return;
+    final price = await chatProvider.fetchAcceptedOfferPriceForProduct(
+      widget.resolvedProductId,
+    );
+    if (!mounted) return;
+    setState(() => _acceptedOfferPrice = price);
   }
 
   void _showSnackBar(String message, {bool isError = false}) {
@@ -223,16 +261,59 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Expanded(
-                        child: Text(
-                          product.formattedPrice,
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            color: PreloveColors.primary,
+                        child: _acceptedOfferPrice != null
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    formatRupiah(_acceptedOfferPrice!),
+                                    style: const TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      color: PreloveColors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    product.formattedPrice,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: PreloveColors.textMuted,
+                                      decoration: TextDecoration.lineThrough,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Text(
+                                product.formattedPrice,
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  color: PreloveColors.primary,
+                                ),
+                              ),
+                      ),
+                      if (_acceptedOfferPrice != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: PreloveColors.negoBg,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            'Harga Nego Disetujui',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: PreloveColors.negoText,
+                            ),
                           ),
                         ),
-                      ),
-                      if (product.isNegotiable) ...[
+                      ] else if (product.isNegotiable) ...[
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -325,7 +406,98 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 14),
+                  if (product.sellerId.isNotEmpty) ...[
+                    InkWell(
+                      onTap: () {
+                        final catalogProvider = context.read<CatalogProvider>();
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                ChangeNotifierProvider<CatalogProvider>.value(
+                              value: catalogProvider,
+                              child: SellerPublicProfileScreen(
+                                sellerId: product.sellerId,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: PreloveColors.background,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: PreloveColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            const CircleAvatar(
+                              radius: 20,
+                              backgroundColor: PreloveColors.primaryLight,
+                              child: Icon(
+                                Icons.storefront_rounded,
+                                color: PreloveColors.primary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Profil Toko Penjual',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: PreloveColors.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.star_rounded,
+                                        size: 14,
+                                        color: Color(0xFFF59E0B),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        _sellerReviewCount > 0
+                                            ? '${_sellerRating.toStringAsFixed(1)} ($_sellerReviewCount ulasan) • ${product.city}'
+                                            : 'Lihat etalase & ulasan • ${product.city}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: PreloveColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Text(
+                              'Kunjungi',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: PreloveColors.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: PreloveColors.primary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   const Text(
                     'Deskripsi Produk',
                     style: TextStyle(
@@ -389,8 +561,117 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
+  bool _isOwnProduct(BuildContext context, ProductModel product) {
+    if (product.sellerId.isEmpty) return false;
+    try {
+      final currentUserId =
+          Provider.of<AuthProvider>(context, listen: false).currentUser?.id;
+      return currentUserId != null && currentUserId == product.sellerId;
+    } on ProviderNotFoundException {
+      return false;
+    }
+  }
+
+  Future<void> _openFallbackChatNego(ProductModel product) async {
+    if (product.sellerId.isEmpty) {
+      _showSnackBar('Informasi penjual tidak tersedia untuk produk ini.');
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatNegoScreen(
+          productId: product.id,
+          counterpartId: product.sellerId,
+          initialProduct: ChatProductSummary(
+            id: product.id,
+            sellerId: product.sellerId,
+            title: product.title,
+            price: product.price,
+            condition: product.condition,
+            city: product.city,
+            isNegotiable: product.isNegotiable,
+            imageUrl: product.imageUrl,
+            status: product.status,
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _loadAcceptedOfferPrice();
+  }
+
+  Future<void> _handleFallbackAddToCart(ProductModel product) async {
+    CartProvider? cartProvider;
+    try {
+      cartProvider = Provider.of<CartProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      cartProvider = null;
+    }
+    if (cartProvider == null) {
+      _showSnackBar('Fitur Tambah ke Keranjang akan segera tersedia.');
+      return;
+    }
+    final added = await cartProvider.addProductToCart(
+      productId: product.id,
+      agreedPrice: _acceptedOfferPrice,
+    );
+    if (!mounted) return;
+    if (added) {
+      _showSnackBar('"${product.title}" ditambahkan ke keranjang.');
+    } else {
+      _showSnackBar(
+        cartProvider.actionErrorMessage ??
+            'Gagal menambahkan barang ke keranjang.',
+        isError: true,
+      );
+    }
+  }
+
   Widget _buildBottomActions(ProductModel product) {
-    final isOutOfStock = product.stock <= 0;
+    if (_isOwnProduct(context, product)) {
+      return Container(
+        decoration: const BoxDecoration(
+          color: PreloveColors.surfaceSubtle,
+          border: Border(top: BorderSide(color: PreloveColors.border)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: const SafeArea(
+          top: false,
+          child: Row(
+            children: [
+              Icon(
+                Icons.storefront_outlined,
+                size: 20,
+                color: PreloveColors.primary,
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Ini produk yang Anda jual. Anda tidak dapat menego atau memasukkannya ke keranjang.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: PreloveColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final isOutOfStock = product.stock <= 0 || !product.isActive;
+    CartProvider? cartProvider;
+    try {
+      cartProvider = Provider.of<CartProvider>(context, listen: true);
+    } on ProviderNotFoundException {
+      cartProvider = null;
+    }
+    final isInCart =
+        cartProvider?.items.any((item) => item.productId == product.id) ??
+            false;
+    final isDisabled = isOutOfStock || isInCart;
 
     return Container(
       decoration: const BoxDecoration(
@@ -408,7 +689,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   if (widget.onChatNegoTap != null) {
                     widget.onChatNegoTap!(product);
                   } else {
-                    _showSnackBar('Fitur Chat Nego akan segera tersedia.');
+                    _openFallbackChatNego(product);
                   }
                 },
                 style: OutlinedButton.styleFrom(
@@ -430,29 +711,38 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             Expanded(
               flex: 2,
               child: ElevatedButton.icon(
-                onPressed: isOutOfStock
+                onPressed: isDisabled
                     ? null
                     : () {
                         if (widget.onAddToCartTap != null) {
                           widget.onAddToCartTap!(product);
                         } else {
-                          _showSnackBar(
-                            'Fitur Tambah ke Keranjang akan segera tersedia.',
-                          );
+                          _handleFallbackAddToCart(product);
                         }
                       },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: PreloveColors.primary,
                   foregroundColor: Colors.white,
+                  disabledBackgroundColor: PreloveColors.border,
+                  disabledForegroundColor: PreloveColors.textMuted,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 13),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+                icon: Icon(
+                  isInCart
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.add_shopping_cart_rounded,
+                  size: 18,
+                ),
                 label: Text(
-                  isOutOfStock ? 'Stok Habis' : 'Tambah ke Keranjang',
+                  isOutOfStock
+                      ? 'Stok Habis'
+                      : (isInCart
+                          ? 'Telah Ditambahkan'
+                          : 'Tambah ke Keranjang'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

@@ -8,6 +8,7 @@ import '../models/chat_models.dart';
 class WalletBalanceCard extends StatelessWidget {
   const WalletBalanceCard({
     super.key,
+    required this.scopeLabel,
     required this.activeBalance,
     required this.pendingBalance,
     required this.totalCredit,
@@ -15,10 +16,11 @@ class WalletBalanceCard extends StatelessWidget {
     required this.hideBalance,
     required this.isBusy,
     required this.onToggleHideBalance,
-    required this.onTapTopUp,
+    this.onTapTopUp,
     required this.onTapWithdraw,
   });
 
+  final String scopeLabel;
   final int activeBalance;
   final int pendingBalance;
   final int totalCredit;
@@ -26,7 +28,7 @@ class WalletBalanceCard extends StatelessWidget {
   final bool hideBalance;
   final bool isBusy;
   final VoidCallback onToggleHideBalance;
-  final VoidCallback onTapTopUp;
+  final VoidCallback? onTapTopUp;
   final VoidCallback onTapWithdraw;
 
   @override
@@ -59,12 +61,12 @@ class WalletBalanceCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Saldo Aktif Dompet',
+                      scopeLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         color: Color(0xFFFFE4DF),
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -141,33 +143,38 @@ class WalletBalanceCard extends StatelessWidget {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: ElevatedButton.icon(
-                        onPressed: isBusy ? null : onTapTopUp,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: PreloveColors.primary,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(11),
+                  if (onTapTopUp != null) ...[
+                    Expanded(
+                      child: SizedBox(
+                        height: 42,
+                        child: ElevatedButton.icon(
+                          onPressed: isBusy ? null : onTapTopUp,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: PreloveColors.primary,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
+                            ),
                           ),
-                        ),
-                        icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                        label: const Text(
-                          'Top-Up',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
+                          icon: const Icon(
+                            Icons.add_circle_outline_rounded,
+                            size: 18,
+                          ),
+                          label: const Text(
+                            'Top-Up',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
                     child: SizedBox(
                       height: 42,

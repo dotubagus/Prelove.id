@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/product.dart';
-import '../../../screens/home_screen.dart';
+import '../../../screens/main_navigation_shell.dart';
+import '../../../widgets/prelove_logo.dart';
+import '../../catalog/screens/admin_dashboard_screen.dart';
 import '../providers/auth_provider.dart';
+import '../providers/profile_provider.dart';
 import 'register_screen.dart';
 
 /// Screen 1: Login using Supabase Auth via AuthProvider.
@@ -69,9 +72,18 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted || !success) return;
 
+    final profileProvider = context.read<ProfileProvider?>();
+    profileProvider?.reset();
+    if (profileProvider != null) {
+      await profileProvider.loadProfile();
+    }
+    if (!mounted) return;
+
+    final isAdmin = profileProvider?.profile?.isAdmin ?? false;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
-        builder: (_) => const HomeScreen(),
+        builder: (_) =>
+            isAdmin ? const AdminDashboardScreen() : const MainNavigationShell(),
       ),
       (_) => false,
     );
@@ -105,12 +117,16 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    const Center(
+                      child: PreloveLogo(size: 78, borderRadius: 20),
+                    ),
+                    const SizedBox(height: 14),
                     const Text(
                       'prelove.id',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: PreloveColors.primary,
-                        fontSize: 32,
+                        fontSize: 30,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.8,
                       ),

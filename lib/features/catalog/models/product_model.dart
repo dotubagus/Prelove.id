@@ -40,6 +40,11 @@ class ProductModel {
   String get formattedPrice => formatRupiah(price);
 
   factory ProductModel.fromJson(Map<String, dynamic> json) {
+    final parsedStock =
+        (json['stock'] is num) ? (json['stock'] as num).toInt() : 1;
+    final rawStatus = json['status']?.toString().toLowerCase() ?? 'active';
+    final effectiveStatus =
+        (parsedStock <= 0 && rawStatus == 'active') ? 'sold' : rawStatus;
     return ProductModel(
       id: json['id']?.toString() ?? '',
       sellerId: json['seller_id']?.toString() ?? '',
@@ -51,8 +56,8 @@ class ProductModel {
       isNegotiable: json['is_negotiable'] == true,
       city: json['city']?.toString() ?? '',
       imageUrl: json['image_url']?.toString(),
-      stock: (json['stock'] is num) ? (json['stock'] as num).toInt() : 1,
-      status: json['status']?.toString() ?? 'active',
+      stock: parsedStock,
+      status: effectiveStatus,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString())
           : null,

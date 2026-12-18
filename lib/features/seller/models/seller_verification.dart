@@ -3,7 +3,7 @@ enum SellerVerificationStatus {
   notSubmitted('not_submitted', 'Belum Mengajukan'),
   pending('pending', 'Menunggu Verifikasi'),
   verified('verified', 'Terverifikasi'),
-  rejected('rejected', 'Perlu Perbaikan');
+  rejected('rejected', 'Ditolak oleh Admin');
 
   const SellerVerificationStatus(this.value, this.label);
 
@@ -35,6 +35,7 @@ class SellerVerificationProfile {
     this.address,
     this.role = 'user',
     this.isVerified = false,
+    this.sellerVerificationStatus = 'none',
   });
 
   final String id;
@@ -44,6 +45,7 @@ class SellerVerificationProfile {
   final String? address;
   final String role;
   final bool isVerified;
+  final String sellerVerificationStatus;
 
   factory SellerVerificationProfile.fromMap(Map<String, dynamic> map) {
     return SellerVerificationProfile(
@@ -54,6 +56,8 @@ class SellerVerificationProfile {
       address: map['address']?.toString(),
       role: (map['role'] ?? 'user').toString(),
       isVerified: map['is_verified'] == true,
+      sellerVerificationStatus:
+          (map['seller_verification_status'] ?? 'none').toString(),
     );
   }
 }

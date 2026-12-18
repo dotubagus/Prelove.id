@@ -1,3 +1,19 @@
+/// Scope of wallet balance: buyer spending wallet (`user`) vs seller revenue (`seller`).
+enum WalletScope {
+  user('user', 'Dompet User'),
+  seller('seller', 'Dompet Seller');
+
+  const WalletScope(this.value, this.label);
+
+  final String value;
+  final String label;
+
+  static WalletScope fromString(String? raw) {
+    if (raw?.toLowerCase() == 'seller') return WalletScope.seller;
+    return WalletScope.user;
+  }
+}
+
 /// Direction of a wallet balance mutation.
 enum WalletMutationType {
   credit('credit', 'Masuk'),
@@ -19,6 +35,7 @@ enum WalletMutationCategory {
   salesIncome('sales_income', 'Penjualan Selesai'),
   escrowPending('escrow_pending', 'Dana Tertahan'),
   purchasePayment('purchase_payment', 'Pembelian Produk'),
+  refund('refund', 'Pengembalian Dana'),
   topUp('top_up', 'Top-Up Saldo'),
   withdrawal('withdrawal', 'Tarik Saldo');
 
@@ -64,7 +81,9 @@ class WalletMutation {
     required this.category,
     required this.statusLabel,
     required this.createdAt,
+    this.scope = WalletScope.user,
     this.isPending = false,
+    this.paidWithWallet = false,
   });
 
   final String id;
@@ -76,7 +95,9 @@ class WalletMutation {
   final WalletMutationCategory category;
   final String statusLabel;
   final DateTime createdAt;
+  final WalletScope scope;
   final bool isPending;
+  final bool paidWithWallet;
 
   bool get isCredit => type == WalletMutationType.credit;
   bool get isDebit => type == WalletMutationType.debit;
@@ -106,19 +127,20 @@ class WalletMutation {
 
     final createdAt = _parseDateTime(map['created_at']);
 
-    // Seller side: incoming revenue (completed -> active balance, packed/shipped -> escrow)
+    // Seller side -> Dompet Seller (completed -> active seller balance, packed/shipped -> escrow)
     if (sellerId == currentUserId) {
       if (status == 'completed') {
         return WalletMutation(
           id: 'order-sell-$id',
           title: 'Penjualan: $productTitle',
-          subtitle: 'Dana penjualan telah masuk ke saldo aktif',
+          subtitle: 'Barang diterima pembeli • Masuk ke Dompet Seller',
           referenceCode: invoiceCode,
           amount: subtotal > 0 ? subtotal : totalAmount,
           type: WalletMutationType.credit,
           category: WalletMutationCategory.salesIncome,
           statusLabel: 'Masuk Saldo',
           createdAt: createdAt,
+          scope: WalletScope.seller,
           isPending: false,
         );
       }
@@ -127,7 +149,7 @@ class WalletMutation {
           id: 'order-escrow-$id',
           title: 'Escrow: $productTitle',
           subtitle: status == 'shipped'
-              ? 'Menunggu pembeli menyelesaikan pesanan'
+              ? 'Dalam pengiriman • Menunggu konfirmasi sampai'
               : 'Pesanan sedang dikemas oleh penjual',
           referenceCode: invoiceCode,
           amount: subtotal > 0 ? subtotal : totalAmount,
@@ -135,13 +157,15 @@ class WalletMutation {
           category: WalletMutationCategory.escrowPending,
           statusLabel: 'Dana Tertahan',
           createdAt: createdAt,
+          scope: WalletScope.seller,
           isPending: true,
         );
       }
       return null;
     }
 
-    // Buyer side: outgoing purchase mutation
+    // Buyer side -> Dompet User (hanya mencatat riwayat order; pemotongan saldo
+    // Dompet User dicatat oleh mutasi lokal `wallet_purchase` saat bayar pakai Dompet).
     if (buyerId == currentUserId) {
       final isPendingPayment = status == 'pending';
       return WalletMutation(
@@ -149,22 +173,32 @@ class WalletMutation {
         title: 'Pembelian: $productTitle',
         subtitle: isPendingPayment
             ? 'Menunggu pembayaran pesanan'
-            : 'Pembayaran transaksi pesanan',
+            : 'Transaksi pesanan terbayar',
         referenceCode: invoiceCode,
         amount: totalAmount > 0 ? totalAmount : subtotal,
         type: WalletMutationType.debit,
         category: WalletMutationCategory.purchasePayment,
         statusLabel: isPendingPayment ? 'Belum Bayar' : 'Terbayar',
         createdAt: createdAt,
+        scope: WalletScope.user,
         isPending: isPendingPayment,
+        paidWithWallet: false,
       );
     }
 
     return null;
   }
 
-  /// Parses a locally stored Top-Up or Withdrawal mutation row.
+  /// Parses a locally stored Top-Up, Wallet Purchase, or Withdrawal mutation row.
   factory WalletMutation.fromLocalMap(Map<String, dynamic> map) {
+    final category = WalletMutationCategory.fromString(map['category']?.toString());
+    final rawScope = map['wallet_scope']?.toString();
+    final inferredScope = rawScope != null
+        ? WalletScope.fromString(rawScope)
+        : (category == WalletMutationCategory.withdrawal
+            ? WalletScope.seller
+            : WalletScope.user);
+
     return WalletMutation(
       id: map['id']?.toString() ?? '',
       title: map['title']?.toString() ?? 'Mutasi Saldo',
@@ -172,10 +206,29 @@ class WalletMutation {
       referenceCode: map['reference_code']?.toString() ?? '-',
       amount: _parseInt(map['amount']),
       type: WalletMutationType.fromString(map['type']?.toString()),
-      category: WalletMutationCategory.fromString(map['category']?.toString()),
+      category: category,
       statusLabel: map['status_label']?.toString() ?? 'Berhasil',
       createdAt: _parseDateTime(map['created_at']),
+      scope: inferredScope,
       isPending: (map['is_pending'] as int? ?? 0) == 1,
+      paidWithWallet: category == WalletMutationCategory.purchasePayment,
+    );
+  }
+
+  factory WalletMutation.fromCloudMap(Map<String, dynamic> map) {
+    final category =
+        WalletMutationCategory.fromString(map['category']?.toString());
+    return WalletMutation(
+      id: map['id']?.toString() ?? '',
+      title: map['title']?.toString() ?? '',
+      subtitle: map['subtitle']?.toString() ?? '',
+      referenceCode: map['reference_code']?.toString() ?? '',
+      amount: _parseInt(map['amount']),
+      type: WalletMutationType.fromString(map['type']?.toString()),
+      category: category,
+      statusLabel: map['status_label']?.toString() ?? 'Berhasil',
+      createdAt: _parseDateTime(map['created_at']),
+      scope: WalletScope.fromString(map['scope']?.toString()),
     );
   }
 
@@ -189,6 +242,7 @@ class WalletMutation {
       'amount': amount,
       'type': type.value,
       'category': category.value,
+      'wallet_scope': scope.value,
       'status_label': statusLabel,
       'is_pending': isPending ? 1 : 0,
       'created_at': createdAt.toUtc().toIso8601String(),
@@ -196,10 +250,11 @@ class WalletMutation {
   }
 }
 
-/// Aggregated wallet balance metrics and chronological mutation ledger.
+/// Aggregated wallet balance metrics separated between Dompet User and Dompet Seller.
 class WalletSummary {
   const WalletSummary({
-    required this.activeBalance,
+    required this.userBalance,
+    required this.sellerBalance,
     required this.pendingBalance,
     required this.totalCredit,
     required this.totalDebit,
@@ -207,18 +262,25 @@ class WalletSummary {
   });
 
   static const WalletSummary empty = WalletSummary(
-    activeBalance: 0,
+    userBalance: 0,
+    sellerBalance: 0,
     pendingBalance: 0,
     totalCredit: 0,
     totalDebit: 0,
     mutations: [],
   );
 
-  /// Withdrawable active wallet balance (completed sales + top-ups - withdrawals).
-  final int activeBalance;
+  /// Dompet User (PrelovePay): Top-Up Midtrans - Pembelian via Dompet - Penarikan User.
+  final int userBalance;
+
+  /// Dompet Seller: Penjualan Selesai - Penarikan Seller (termasuk potongan bank).
+  final int sellerBalance;
 
   /// Escrow balance from seller orders currently packed or shipped.
   final int pendingBalance;
+
+  /// Combined active balance (for backward-compatible callers).
+  int get activeBalance => userBalance + sellerBalance;
 
   /// Total settled incoming mutations (`salesIncome` + `topUp`).
   final int totalCredit;
@@ -229,36 +291,56 @@ class WalletSummary {
   /// All mutations sorted newest first.
   final List<WalletMutation> mutations;
 
+  int balanceForScope(WalletScope scope) =>
+      scope == WalletScope.user ? userBalance : sellerBalance;
+
+  List<WalletMutation> mutationsForScope(WalletScope scope) =>
+      mutations.where((m) => m.scope == scope).toList();
+
   factory WalletSummary.fromMutations(List<WalletMutation> rawMutations) {
     final sorted = List<WalletMutation>.from(rawMutations)
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-    var salesAndTopUp = 0;
-    var withdrawals = 0;
+    var userCredit = 0;
+    var userDebit = 0;
+    var sellerCredit = 0;
+    var sellerDebit = 0;
     var pendingEscrow = 0;
     var totalCredit = 0;
     var totalDebit = 0;
 
     for (final m in sorted) {
       switch (m.category) {
-        case WalletMutationCategory.salesIncome:
         case WalletMutationCategory.topUp:
-          salesAndTopUp += m.amount;
+        case WalletMutationCategory.refund:
+          userCredit += m.amount;
+          totalCredit += m.amount;
+        case WalletMutationCategory.salesIncome:
+          sellerCredit += m.amount;
           totalCredit += m.amount;
         case WalletMutationCategory.escrowPending:
           pendingEscrow += m.amount;
         case WalletMutationCategory.withdrawal:
-          withdrawals += m.amount;
+          if (m.scope == WalletScope.user) {
+            userDebit += m.amount;
+          } else {
+            sellerDebit += m.amount;
+          }
           totalDebit += m.amount;
         case WalletMutationCategory.purchasePayment:
+          if (m.paidWithWallet) {
+            userDebit += m.amount;
+          }
           totalDebit += m.amount;
       }
     }
 
-    final rawActive = salesAndTopUp - withdrawals;
+    final rawUser = userCredit - userDebit;
+    final rawSeller = sellerCredit - sellerDebit;
 
     return WalletSummary(
-      activeBalance: rawActive > 0 ? rawActive : 0,
+      userBalance: rawUser > 0 ? rawUser : 0,
+      sellerBalance: rawSeller > 0 ? rawSeller : 0,
       pendingBalance: pendingEscrow,
       totalCredit: totalCredit,
       totalDebit: totalDebit,

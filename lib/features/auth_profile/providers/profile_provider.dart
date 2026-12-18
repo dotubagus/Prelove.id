@@ -35,6 +35,18 @@ class ProfileProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears cached profile state (e.g. on logout or account switch).
+  void reset() {
+    _profile = null;
+    _isLoading = false;
+    _isSaving = false;
+    _isLocating = false;
+    _isUploadingAvatar = false;
+    _errorMessage = null;
+    _locationMessage = null;
+    notifyListeners();
+  }
+
   /// Loads the authenticated user's profile.
   Future<void> loadProfile() async {
     _isLoading = true;

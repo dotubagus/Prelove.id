@@ -6,17 +6,21 @@ import '../models/chat_models.dart';
 import '../providers/checkout_order_provider.dart';
 
 /// Checkout tab content: shipping address picker, product summary,
-/// JNE / J&T / SiCepat courier selector, cost breakdown, and Submit Order CTA.
+/// JNE / J&T / SiCepat courier selector, payment selector, cost breakdown, and Submit Order CTA.
 class CheckoutTabView extends StatelessWidget {
   const CheckoutTabView({
     super.key,
     required this.provider,
     required this.onSubmitOrder,
+    this.userWalletBalance = 0,
+    this.onOpenWalletTopUp,
     this.onOpenOrdersTab,
   });
 
   final CheckoutOrderProvider provider;
   final VoidCallback onSubmitOrder;
+  final int userWalletBalance;
+  final VoidCallback? onOpenWalletTopUp;
   final VoidCallback? onOpenOrdersTab;
 
   Future<void> _openAddAddressSheet(BuildContext context) async {
@@ -323,37 +327,149 @@ class CheckoutTabView extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
 
-                // Section 3: Courier Selection (JNE, J&T, SiCepat)
+                // Section 3: Courier Selection (RajaOngkir Komerce)
                 _SectionCard(
                   title: 'Pilih Kurir Pengiriman',
                   icon: Icons.local_shipping_outlined,
+                  trailing: provider.isCalculatingShipping
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: PreloveColors.primary,
+                          ),
+                        )
+                      : TextButton.icon(
+                          onPressed: provider.isSubmittingOrder
+                              ? null
+                              : provider.refreshShippingRates,
+                          style: TextButton.styleFrom(
+                            foregroundColor: PreloveColors.primary,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.sync_rounded, size: 15),
+                          label: const Text(
+                            'Hitung Ongkir',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                   child: Column(
-                    children: provider.availableCouriers.map((courier) {
-                      final selected =
-                          provider.selectedCourier?.code == courier.code;
-                      return _SelectableTile(
-                        selected: selected,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (provider.shippingStatusMessage != null) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: provider.isLiveShippingRate
+                                ? PreloveColors.negoBg
+                                : PreloveColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            provider.shippingStatusMessage!,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: provider.isLiveShippingRate
+                                  ? PreloveColors.negoText
+                                  : PreloveColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                      ...provider.availableCouriers.map((courier) {
+                        final selected =
+                            provider.selectedCourier?.displayLabel ==
+                                courier.displayLabel;
+                        return _SelectableTile(
+                          selected: selected,
+                          onTap: provider.isSubmittingOrder
+                              ? null
+                              : () => provider.selectCourier(courier),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      courier.displayLabel,
+                                      style: const TextStyle(
+                                        color: PreloveColors.textPrimary,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      courier.estimatedDays,
+                                      style: const TextStyle(
+                                        color: PreloveColors.textSecondary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                formatRupiah(courier.cost),
+                                style: const TextStyle(
+                                  color: PreloveColors.primary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Section 4: Payment Method (Midtrans vs Dompet User)
+                _SectionCard(
+                  title: 'Metode Pembayaran',
+                  icon: Icons.payments_outlined,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _SelectableTile(
+                        selected: provider.paymentMethod ==
+                            CheckoutPaymentMethod.midtrans,
                         onTap: provider.isSubmittingOrder
                             ? null
-                            : () => provider.selectCourier(courier),
-                        child: Row(
+                            : () => provider.selectPaymentMethod(
+                                  CheckoutPaymentMethod.midtrans,
+                                ),
+                        child: const Row(
                           children: [
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    courier.displayLabel,
-                                    style: const TextStyle(
+                                    'Midtrans (QRIS / Virtual Account)',
+                                    style: TextStyle(
                                       color: PreloveColors.textPrimary,
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  const SizedBox(height: 2),
+                                  SizedBox(height: 2),
                                   Text(
-                                    courier.estimatedDays,
-                                    style: const TextStyle(
+                                    'QRIS, GoPay, BCA/BRI/Mandiri/BNI VA',
+                                    style: TextStyle(
                                       color: PreloveColors.textSecondary,
                                       fontSize: 12,
                                     ),
@@ -361,24 +477,71 @@ class CheckoutTabView extends StatelessWidget {
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Text(
-                              formatRupiah(courier.cost),
-                              style: const TextStyle(
-                                color: PreloveColors.primary,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
                           ],
                         ),
-                      );
-                    }).toList(),
+                      ),
+                      _SelectableTile(
+                        selected: provider.paymentMethod ==
+                            CheckoutPaymentMethod.userWallet,
+                        onTap: provider.isSubmittingOrder
+                            ? null
+                            : () => provider.selectPaymentMethod(
+                                  CheckoutPaymentMethod.userWallet,
+                                ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Saldo Dompet User (PrelovePay)',
+                                    style: TextStyle(
+                                      color: PreloveColors.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Saldo tersedia: ${formatRupiah(userWalletBalance)}',
+                                    style: TextStyle(
+                                      color: userWalletBalance >=
+                                              breakdown.totalAmount
+                                          ? PreloveColors.negoText
+                                          : const Color(0xFFDC2626),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (userWalletBalance < breakdown.totalAmount &&
+                                onOpenWalletTopUp != null)
+                              TextButton(
+                                onPressed: onOpenWalletTopUp,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: PreloveColors.primary,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: const Text(
+                                  'Top-Up',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
 
-                // Section 4: Cost Breakdown
+                // Section 5: Cost Breakdown
                 _SectionCard(
                   title: 'Rincian Pembayaran',
                   icon: Icons.receipt_outlined,
@@ -526,9 +689,12 @@ class CheckoutTabView extends StatelessWidget {
                               ),
                             ],
                           )
-                        : const Text(
-                            'Buat Pesanan',
-                            style: TextStyle(
+                        : Text(
+                            provider.paymentMethod ==
+                                    CheckoutPaymentMethod.userWallet
+                                ? 'Bayar dengan Dompet'
+                                : 'Bayar via Midtrans',
+                            style: const TextStyle(
                               fontSize: 14.5,
                               fontWeight: FontWeight.w700,
                             ),

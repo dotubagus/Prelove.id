@@ -10,17 +10,24 @@ class ProductSummaryCard extends StatelessWidget {
     required this.product,
     this.acceptedOffer,
     this.onTapOffer,
+    this.onAddToCart,
+    this.isInCart = false,
+    this.isAddingToCart = false,
     this.isBusy = false,
   });
 
   final ChatProductSummary product;
   final ChatMessage? acceptedOffer;
   final VoidCallback? onTapOffer;
+  final VoidCallback? onAddToCart;
+  final bool isInCart;
+  final bool isAddingToCart;
   final bool isBusy;
 
   @override
   Widget build(BuildContext context) {
     final hasAgreedPrice = acceptedOffer?.offerPrice != null;
+    final isSold = product.isSold;
 
     return Container(
       width: double.infinity,
@@ -142,31 +149,136 @@ class ProductSummaryCard extends StatelessWidget {
               ),
             ],
           ),
-          if (product.isNegotiable && onTapOffer != null) ...[
+          if (isSold) ...[
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
-              height: 36,
-              child: OutlinedButton.icon(
-                onPressed: isBusy ? null : onTapOffer,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: PreloveColors.primary,
-                  side: const BorderSide(color: PreloveColors.primary),
-                  backgroundColor: PreloveColors.primaryLight,
+              height: 38,
+              child: ElevatedButton.icon(
+                onPressed: null,
+                style: ElevatedButton.styleFrom(
+                  disabledBackgroundColor: PreloveColors.border,
+                  disabledForegroundColor: PreloveColors.textMuted,
+                  elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                icon: const Icon(Icons.local_offer_outlined, size: 16),
-                label: Text(
-                  hasAgreedPrice ? 'Ajukan Tawaran Baru' : 'Ajukan Tawaran Nego',
-                  style: const TextStyle(
-                    fontSize: 13,
+                icon: const Icon(Icons.block_rounded, size: 16),
+                label: const Text(
+                  'Produk Terjual',
+                  style: TextStyle(
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
             ),
+          ] else if ((product.isNegotiable && onTapOffer != null) ||
+              (hasAgreedPrice && onAddToCart != null)) ...[
+            const SizedBox(height: 10),
+            if (hasAgreedPrice && onAddToCart != null)
+              Row(
+                children: [
+                  if (product.isNegotiable && onTapOffer != null) ...[
+                    Expanded(
+                      child: SizedBox(
+                        height: 38,
+                        child: OutlinedButton.icon(
+                          onPressed: isBusy ? null : onTapOffer,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: PreloveColors.primary,
+                            side: const BorderSide(color: PreloveColors.primary),
+                            backgroundColor: PreloveColors.primaryLight,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.local_offer_outlined, size: 15),
+                          label: const Text(
+                            'Nego Ulang',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    flex: 2,
+                    child: SizedBox(
+                      height: 38,
+                      child: ElevatedButton.icon(
+                        onPressed: (isBusy || isAddingToCart || isInCart)
+                            ? null
+                            : onAddToCart,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: PreloveColors.negoText,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: PreloveColors.border,
+                          disabledForegroundColor: PreloveColors.textMuted,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: Icon(
+                          isInCart
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.add_shopping_cart_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          isInCart
+                              ? 'Telah Ditambahkan'
+                              : (isAddingToCart
+                                  ? 'Menambahkan...'
+                                  : 'Tambahkan ke Keranjang'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                height: 36,
+                child: OutlinedButton.icon(
+                  onPressed: isBusy ? null : onTapOffer,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: PreloveColors.primary,
+                    side: const BorderSide(color: PreloveColors.primary),
+                    backgroundColor: PreloveColors.primaryLight,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  icon: const Icon(Icons.local_offer_outlined, size: 16),
+                  label: Text(
+                    hasAgreedPrice
+                        ? 'Ajukan Tawaran Baru'
+                        : 'Ajukan Tawaran Nego',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ],
       ),

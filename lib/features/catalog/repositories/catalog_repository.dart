@@ -44,6 +44,93 @@ class CatalogRepository {
     return Supabase.instance.client;
   }
 
+  /// Mengambil peta harga nego yang telah disetujui penjual khusus untuk user
+  /// yang sedang login (`productId -> offerPrice`).
+  Future<Map<String, int>> fetchAcceptedOfferPricesForCurrentUser() async {
+    try {
+      final client = _resolveClient();
+      final userId = client.auth.currentUser?.id;
+      if (userId == null || userId.isEmpty) return const <String, int>{};
+
+      final rows = await client
+          .from('chats')
+          .select('product_id, offer_price, created_at')
+          .eq('sender_id', userId)
+          .eq('offer_status', 'accepted')
+          .order('created_at', ascending: false);
+
+      final cancelledAfterByProduct = <String, DateTime>{};
+      try {
+        final orderRows = await client
+            .from('orders')
+            .select('product_id, created_at')
+            .eq('buyer_id', userId)
+            .eq('status', 'cancelled')
+            .order('created_at', ascending: false);
+        for (final raw in orderRows as List<dynamic>) {
+          if (raw is! Map) continue;
+          final pid = raw['product_id']?.toString() ?? '';
+          final dt = DateTime.tryParse(raw['created_at']?.toString() ?? '');
+          if (pid.isNotEmpty &&
+              dt != null &&
+              !cancelledAfterByProduct.containsKey(pid)) {
+            cancelledAfterByProduct[pid] = dt;
+          }
+        }
+      } catch (_) {}
+
+      final result = <String, int>{};
+      for (final raw in rows as List<dynamic>) {
+        if (raw is! Map) continue;
+        final productId = raw['product_id']?.toString() ?? '';
+        final offerDt = DateTime.tryParse(raw['created_at']?.toString() ?? '');
+        final cancelledDt = cancelledAfterByProduct[productId];
+        if (cancelledDt != null &&
+            offerDt != null &&
+            !offerDt.isAfter(cancelledDt)) {
+          continue;
+        }
+        final rawPrice = raw['offer_price'];
+        final price = rawPrice is num
+            ? rawPrice.toInt()
+            : int.tryParse(rawPrice?.toString() ?? '');
+        if (productId.isNotEmpty &&
+            price != null &&
+            price > 0 &&
+            !result.containsKey(productId)) {
+          result[productId] = price;
+        }
+      }
+      return result;
+    } catch (_) {
+      return const <String, int>{};
+    }
+  }
+
+  Future<Set<String>> _fetchPurchasedProductIds(SupabaseClient client) async {
+    final userId = client.auth.currentUser?.id;
+    if (userId == null || userId.isEmpty) return const <String>{};
+    try {
+      final rows = await client
+          .from('orders')
+          .select('product_id, status')
+          .eq('buyer_id', userId);
+      final purchased = <String>{};
+      for (final raw in rows as List<dynamic>) {
+        if (raw is! Map) continue;
+        final status = raw['status']?.toString().toLowerCase() ?? '';
+        if (status == 'cancelled') continue;
+        final productId = raw['product_id']?.toString() ?? '';
+        if (productId.isNotEmpty) {
+          purchased.add(productId);
+        }
+      }
+      return purchased;
+    } catch (_) {
+      return const <String>{};
+    }
+  }
+
   /// Mengambil daftar produk berstatus `active`, diurutkan dari yang terbaru.
   Future<List<ProductModel>> fetchActiveProducts({int? limit}) async {
     try {
@@ -52,6 +139,7 @@ class CatalogRepository {
           .from('products')
           .select()
           .eq('status', 'active')
+          .gt('stock', 0)
           .order('created_at', ascending: false);
 
       if (limit != null && limit > 0) {
@@ -59,8 +147,12 @@ class CatalogRepository {
       }
 
       final response = await query;
+      final purchasedIds = await _fetchPurchasedProductIds(client);
       final rows = List<Map<String, dynamic>>.from(response as List<dynamic>);
-      return rows.map(ProductModel.fromJson).toList();
+      return rows
+          .map(ProductModel.fromJson)
+          .where((p) => !purchasedIds.contains(p.id))
+          .toList();
     } on CatalogRepositoryException {
       rethrow;
     } on PostgrestException catch (error) {
@@ -94,7 +186,8 @@ class CatalogRepository {
       var filterQuery = client
           .from('products')
           .select()
-          .eq('status', 'active');
+          .eq('status', 'active')
+          .gt('stock', 0);
 
       final trimmedQuery = query?.trim() ?? '';
       if (trimmedQuery.isNotEmpty) {
@@ -148,8 +241,12 @@ class CatalogRepository {
       }
 
       final response = await orderedQuery;
+      final purchasedIds = await _fetchPurchasedProductIds(client);
       final rows = List<Map<String, dynamic>>.from(response as List<dynamic>);
-      return rows.map(ProductModel.fromJson).toList();
+      return rows
+          .map(ProductModel.fromJson)
+          .where((p) => !purchasedIds.contains(p.id))
+          .toList();
     } on CatalogRepositoryException {
       rethrow;
     } on PostgrestException catch (error) {
@@ -302,7 +399,8 @@ class CatalogRepository {
     }
   }
 
-  /// Mengambil statistik ringkas dan 10 transaksi terbaru untuk Dasbor Admin.
+  /// Mengambil statistik ringkas, tren 30 hari, transaksi terbaru, dan
+  /// keuangan platform (biaya layanan + PPN) untuk Dasbor Admin.
   Future<AdminDashboardData> fetchAdminDashboardData() async {
     try {
       final supabase = _resolveClient();
@@ -321,26 +419,76 @@ class CatalogRepository {
       final ordersResponse = await supabase
           .from('orders')
           .select(
-            'id, invoice_code, total_amount, service_fee, status, created_at',
+            'id, invoice_code, subtotal, total_amount, service_fee, tax_amount, status, created_at, '
+            'buyer:profiles!orders_buyer_id_fkey(full_name), '
+            'seller:profiles!orders_seller_id_fkey(full_name)',
           )
           .order('created_at', ascending: false);
 
       final orderRows =
           List<Map<String, dynamic>>.from(ordersResponse as List<dynamic>);
 
-      var platformRevenue = 0;
+      final now = DateTime.now();
+      final cutoff = now.subtract(const Duration(days: 30));
+
       var totalServiceFee = 0;
+      var totalTaxAmount = 0;
+      var totalGrossVolume = 0;
+      var todayTransactions = 0;
+
+      final dailyCountMap = <String, int>{};
+      final dailyRevenueMap = <String, int>{};
+      final financeEntries = <AdminPlatformFinanceEntry>[];
+
       for (final row in orderRows) {
         final status = row['status']?.toString().toLowerCase() ?? '';
+        final createdAt = row['created_at'] != null
+            ? DateTime.tryParse(row['created_at'].toString())?.toLocal()
+            : null;
+
+        if (createdAt != null &&
+            createdAt.year == now.year &&
+            createdAt.month == now.month &&
+            createdAt.day == now.day) {
+          todayTransactions++;
+        }
+
         if (status != 'cancelled') {
-          platformRevenue += (row['total_amount'] is num)
-              ? (row['total_amount'] as num).toInt()
-              : 0;
-          totalServiceFee += (row['service_fee'] is num)
+          final serviceFee = (row['service_fee'] is num)
               ? (row['service_fee'] as num).toInt()
               : 0;
+          final taxAmount = (row['tax_amount'] is num)
+              ? (row['tax_amount'] as num).toInt()
+              : 0;
+          final totalAmount = (row['total_amount'] is num)
+              ? (row['total_amount'] as num).toInt()
+              : 0;
+          final earning = serviceFee + taxAmount;
+
+          totalServiceFee += serviceFee;
+          totalTaxAmount += taxAmount;
+          totalGrossVolume += totalAmount;
+          financeEntries.add(AdminPlatformFinanceEntry.fromJson(row));
+
+          if (createdAt != null && createdAt.isAfter(cutoff)) {
+            final key =
+                '${createdAt.year}-${createdAt.month.toString().padLeft(2, '0')}-${createdAt.day.toString().padLeft(2, '0')}';
+            dailyCountMap[key] = (dailyCountMap[key] ?? 0) + 1;
+            dailyRevenueMap[key] = (dailyRevenueMap[key] ?? 0) + earning;
+          }
         }
       }
+
+      final sortedDateKeys = dailyCountMap.keys.toList()..sort();
+      final dailyTrends = sortedDateKeys
+          .map(
+            (key) => AdminDailyTrend(
+              dateKey: key,
+              transactionCount: dailyCountMap[key] ?? 0,
+              platformRevenue: dailyRevenueMap[key] ?? 0,
+            ),
+          )
+          .toList();
 
       final recentOrders =
           orderRows.take(10).map(AdminRecentOrder.fromJson).toList();
@@ -349,11 +497,16 @@ class CatalogRepository {
         stats: AdminDashboardStats(
           totalUsers: usersCountResponse.count,
           totalActiveProducts: activeProductsCountResponse.count,
+          todayTransactions: todayTransactions,
           totalTransactions: orderRows.length,
-          platformRevenue: platformRevenue,
+          platformRevenue: totalServiceFee + totalTaxAmount,
           totalServiceFee: totalServiceFee,
+          totalTaxAmount: totalTaxAmount,
+          totalGrossVolume: totalGrossVolume,
         ),
         recentOrders: recentOrders,
+        dailyTrends: dailyTrends,
+        financeEntries: financeEntries,
       );
     } on CatalogRepositoryException {
       rethrow;
@@ -370,6 +523,115 @@ class CatalogRepository {
     } catch (_) {
       throw const CatalogRepositoryException(
         'Terjadi kendala saat memuat data dasbor admin.',
+      );
+    }
+  }
+
+  /// Mengambil daftar semua pengguna (`profiles`) untuk Kelola User & Verifikasi Seller.
+  Future<List<AdminUserRecord>> fetchAllUsersForAdmin() async {
+    try {
+      final supabase = _resolveClient();
+      final response = await supabase
+          .from('profiles')
+          .select()
+          .order('created_at', ascending: false);
+
+      final rows = List<Map<String, dynamic>>.from(response as List<dynamic>);
+      return rows.map(AdminUserRecord.fromJson).toList();
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memuat daftar user: ${error.message}'
+            : 'Gagal memuat daftar user dari server.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memuat daftar user.',
+      );
+    }
+  }
+
+  /// Memblokir atau membuka blokir akun user/seller oleh Admin.
+  Future<AdminUserRecord> setUserBlocked({
+    required String userId,
+    required bool isBlocked,
+  }) async {
+    try {
+      final supabase = _resolveClient();
+      final response = await supabase
+          .from('profiles')
+          .update({'is_blocked': isBlocked})
+          .eq('id', userId)
+          .select()
+          .single();
+
+      return AdminUserRecord.fromJson(Map<String, dynamic>.from(response));
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memperbarui status blokir user: ${error.message}'
+            : 'Gagal memperbarui status blokir user.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memproses status blokir user.',
+      );
+    }
+  }
+
+  /// Menyetujui atau menolak pengajuan verifikasi user menjadi `seller`.
+  Future<AdminUserRecord> verifySellerRequest({
+    required String userId,
+    required bool approve,
+  }) async {
+    try {
+      final supabase = _resolveClient();
+      final payload = approve
+          ? <String, dynamic>{
+              'role': 'seller',
+              'is_verified': true,
+              'seller_verification_status': 'approved',
+            }
+          : <String, dynamic>{
+              'is_verified': false,
+              'seller_verification_status': 'rejected',
+            };
+
+      final response = await supabase
+          .from('profiles')
+          .update(payload)
+          .eq('id', userId)
+          .select()
+          .single();
+
+      return AdminUserRecord.fromJson(Map<String, dynamic>.from(response));
+    } on CatalogRepositoryException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw CatalogRepositoryException(
+        error.message.isNotEmpty
+            ? 'Gagal memverifikasi seller: ${error.message}'
+            : 'Gagal memverifikasi seller.',
+      );
+    } on SocketException {
+      throw const CatalogRepositoryException(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    } catch (_) {
+      throw const CatalogRepositoryException(
+        'Terjadi kendala saat memproses verifikasi seller.',
       );
     }
   }
@@ -405,14 +667,47 @@ class CatalogRepository {
         filterQuery = filterQuery.or(categoryOr);
       }
 
-      if (status != null && status.trim().isNotEmpty) {
-        filterQuery = filterQuery.eq('status', status.trim().toLowerCase());
-      }
-
+      final normalizedStatusFilter = status?.trim().toLowerCase();
       final response =
           await filterQuery.order('created_at', ascending: false);
       final rows = List<Map<String, dynamic>>.from(response as List<dynamic>);
-      return rows.map(ProductModel.fromJson).toList();
+
+      final orderedIds = <String>{};
+      try {
+        final orderRows =
+            await supabase.from('orders').select('product_id, status');
+        for (final raw in orderRows as List<dynamic>) {
+          if (raw is! Map) continue;
+          final orderStatus = raw['status']?.toString().toLowerCase() ?? '';
+          if (orderStatus == 'cancelled') continue;
+          final pid = raw['product_id']?.toString() ?? '';
+          if (pid.isNotEmpty) orderedIds.add(pid);
+        }
+      } catch (_) {
+        // Abaikan jika gagal membaca tabel orders.
+      }
+
+      final products = rows.map((row) {
+        final map = Map<String, dynamic>.from(row);
+        final pid = map['id']?.toString() ?? '';
+        final stock =
+            (map['stock'] is num) ? (map['stock'] as num).toInt() : 1;
+        final currentStatus =
+            map['status']?.toString().toLowerCase() ?? 'active';
+        if (currentStatus == 'active' &&
+            (stock <= 0 || orderedIds.contains(pid))) {
+          map['status'] = 'sold';
+          if (stock > 0) map['stock'] = 0;
+        }
+        return ProductModel.fromJson(map);
+      }).toList();
+
+      if (normalizedStatusFilter != null && normalizedStatusFilter.isNotEmpty) {
+        return products
+            .where((p) => p.status.toLowerCase() == normalizedStatusFilter)
+            .toList();
+      }
+      return products;
     } on CatalogRepositoryException {
       rethrow;
     } on PostgrestException catch (error) {
